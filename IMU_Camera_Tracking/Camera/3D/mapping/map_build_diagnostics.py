@@ -61,7 +61,7 @@ class MapBuildDiagnostics:
         frozen_map: FrozenMap,
         finalization: MapFinalizationResult,
         durations: MapBuildDurations,
-        video_path,
+        frames_dir,
         output_directory,
         diagnostics_directory,
         map_path,
@@ -83,12 +83,12 @@ class MapBuildDiagnostics:
             frame_collection,
             alignment,
             diagnostics_plot_path,
-            video_path.stem,
+            frames_dir.name,
         )
         self._save_pairing_plot(
             frame_collection,
             pairing_plot_path,
-            video_path.stem,
+            frames_dir.name,
         )
 
         track_statistics = self._track_statistics(
@@ -660,8 +660,6 @@ class MapBuildDiagnostics:
     ):
         return {
             "feature_type": configuration.feature_type,
-            "mapping_start_frame": configuration.start_frame,
-            "mapping_end_frame": configuration.end_frame,
             "reconstruction_method": configuration.reconstruction_method,
             "keyframe_interval": configuration.keyframe_interval,
             "boundary_frame_interval": configuration.boundary_frame_interval,

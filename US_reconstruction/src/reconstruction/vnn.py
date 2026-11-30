@@ -4,13 +4,15 @@ import numpy as np
 import torch
 
 from config import (
+    BACKGROUND_THRESHOLD,
+    IMAGE_KEY,
+)
+from config_orchestrator import (
     VOXEL_SIZE,
     RECONSTRUCTION_MAX_PLANE_DISTANCE_MM,
     PIXEL_SPACING,
-    BACKGROUND_THRESHOLD,
     CENTER,
     CHUNK_PIXELS,
-    IMAGE_KEY,
     DEVICE,
 )
 

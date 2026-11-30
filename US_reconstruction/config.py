@@ -25,20 +25,6 @@ CONVERT_IMAGE_TO_FLOAT32 = True
 IMAGE_DATASET_NAME = "img"
 
 
-# Tracked acquisition (replaces DICOM); see scripts/ for the steps and their files.
-# T_tcp_image [mm]: image frame (origin chosen by CENTER below) in the TCP frame
-# exported by tracking (TCP = bottom of the US probe). Columns 0..2 = image u axis,
-# v axis (depth), plane normal. Placeholder identity until calibrated.
-T_TCP_IMAGE = [
-    [1.0, 0.0, 0.0, 0.0],
-    [0.0, 1.0, 0.0, 0.0],
-    [0.0, 0.0, 1.0, 0.0],
-    [0.0, 0.0, 0.0, 1.0],
-]
-# Frames whose neighbouring tracked poses are further apart in time are dropped.
-TRACKED_MAX_POSE_GAP_S = 0.5
-
-
 # Segmentation
 SEGMENTATION_MODEL_NAME = "unet"
 SEGMENTATION_CHECKPOINT = SEGMENTATION_MODELS_DIR / "best-epoch_001_N=107.ckpt"

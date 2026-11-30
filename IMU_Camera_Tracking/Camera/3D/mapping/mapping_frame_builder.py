@@ -8,6 +8,7 @@ from mapping.adaptive_keyframe_pair_selector import (
     AdaptiveKeyframePairSelector,
 )
 from mapping.aruco_reference import create_aruco_detector, detect_aruco_pose
+from mapping.frame_folder import iterate_frames
 from mapping.mapping_data import (
     FeatureSet,
     FrameCollectionTiming,
@@ -29,11 +30,8 @@ class MappingFrameBuilder:
         camera_matrix,
         distortion,
         feature_matcher,
-        start_frame,
-        end_frame,
         keyframe_interval,
         every_frame_until_frame,
-        every_frame_from_frame,
         boundary_frame_interval,
         recent_pair_count,
         motion_targets_px,
@@ -45,11 +43,8 @@ class MappingFrameBuilder:
         self.camera_matrix = camera_matrix
         self.distortion = distortion
         self.feature_matcher = feature_matcher
-        self.start_frame = start_frame
-        self.end_frame = end_frame
         self.keyframe_interval = keyframe_interval
         self.every_frame_until_frame = every_frame_until_frame
-        self.every_frame_from_frame = every_frame_from_frame
         if (
             not isinstance(boundary_frame_interval, int)
             or isinstance(boundary_frame_interval, bool)
@@ -67,14 +62,17 @@ class MappingFrameBuilder:
         self.aruco_size_mm = aruco_size_mm
         self.aruco_detector = create_aruco_detector()
 
-    def build(self, video_path, images_directory, database_path, pair_observer=None):
+    def build(self, frames_dir, images_directory, database_path, pair_observer=None):
         collection_started = time.perf_counter()
         setup_started = time.perf_counter()
-        capture = cv2.VideoCapture(str(video_path))
+        first_frame_file = next(iterate_frames(frames_dir))
+        start_frame = first_frame_file.index
+        first_frame = first_frame_file.read_image()
         database = pycolmap.Database.open(database_path)
 
         try:
-            camera = self._create_colmap_camera(capture)
+            height, width = first_frame.shape[:2]
+            camera = self._create_colmap_camera(width, height)
             camera.camera_id = database.write_camera(camera)
             setup_seconds = time.perf_counter() - setup_started
 
@@ -100,24 +98,15 @@ class MappingFrameBuilder:
             geometry_verification_seconds = 0.0
             pair_database_write_seconds = 0.0
 
-            frame_index = -1
+            for frame_file in iterate_frames(frames_dir):
+                frame_index = frame_file.index
+                if not self._is_keyframe(frame_index - start_frame):
+                    continue
 
-            while True:
                 read_started = time.perf_counter()
-                success, frame = capture.read()
+                frame = frame_file.read_image()
+                timestamp_s = frame_file.read_timestamp()
                 frame_read_seconds += time.perf_counter() - read_started
-                if not success:
-                    break
-
-                frame_index += 1
-                timestamp_s = capture.get(cv2.CAP_PROP_POS_MSEC) / 1000.0
-                
-                if frame_index < self.start_frame:
-                    continue
-                if frame_index > self.end_frame:
-                    break
-                if not self._is_keyframe(frame_index):
-                    continue
 
                 image_name = f"frame_{frame_index:06d}.png"
                 image_save_seconds += self._save_image(
@@ -200,8 +189,7 @@ class MappingFrameBuilder:
                     )
                 )
                 print(
-                    f"Mapping frame processing: frame {frame_index}/"
-                    f"{self.end_frame} | "
+                    f"Mapping frame processing: frame {frame_index} | "
                     f"features: {len(features.keypoints)} | "
                     f"selected pairs: {len(pair_selection.pairs)} | "
                     f"verified pairs: {verified_pair_count}"
@@ -234,31 +222,16 @@ class MappingFrameBuilder:
                 timing=timing,
             )
         finally:
-            capture.release()
             database.close()
 
-    def _is_keyframe(self, frame_index):
+    def _is_keyframe(self, frame_offset):
+        """frame_offset counts from the first frame of the mapping pass."""
         if (
             self.every_frame_until_frame is not None
-            and (
-                frame_index
-                <= self.start_frame + self.every_frame_until_frame
-            )
+            and frame_offset <= self.every_frame_until_frame
         ):
-            return (
-                frame_index - self.start_frame
-            ) % self.boundary_frame_interval == 0
-        if (
-            self.every_frame_from_frame is not None
-            and (
-                frame_index
-                >= self.end_frame - self.every_frame_from_frame
-            )
-        ):
-            return (
-                self.end_frame - frame_index
-            ) % self.boundary_frame_interval == 0
-        return (frame_index - self.start_frame) % self.keyframe_interval == 0
+            return frame_offset % self.boundary_frame_interval == 0
+        return frame_offset % self.keyframe_interval == 0
 
     @staticmethod
     def _save_image(frame, output_path):
@@ -534,7 +507,7 @@ class MappingFrameBuilder:
             self.aruco_size_mm,
         )
 
-    def _create_colmap_camera(self, capture):
+    def _create_colmap_camera(self, width, height):
         distortion = self.distortion.reshape(-1)
         distortion = np.pad(
             distortion,
@@ -547,8 +520,8 @@ class MappingFrameBuilder:
         k1, k2, p1, p2, k3, k4, k5, k6 = distortion[:8]
         camera = pycolmap.Camera(
             model="FULL_OPENCV",
-            width=round(capture.get(cv2.CAP_PROP_FRAME_WIDTH)),
-            height=round(capture.get(cv2.CAP_PROP_FRAME_HEIGHT)),
+            width=width,
+            height=height,
             params=np.array(
                 [fx, fy, cx, cy, k1, k2, p1, p2, k3, k4, k5, k6],
                 dtype=float,

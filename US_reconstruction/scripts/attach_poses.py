@@ -1,7 +1,7 @@
 """Give every segmented US frame its pose from the camera map.
 
 Mapping TCP poses are interpolated to the US timestamps and multiplied by
-T_TCP_IMAGE (config.py); frames without a tracked pose are dropped.
+T_TCP_IMAGE (config_orchestrator.py); frames without a tracked pose are dropped.
 
     <labels-dir>/us_labels.npz + <poses-dir>/poses_mapping.npz  ->  <output-dir>/labels.h5
 """

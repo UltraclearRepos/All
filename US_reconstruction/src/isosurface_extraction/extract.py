@@ -5,7 +5,7 @@ import re
 import numpy as np
 from skimage.measure import marching_cubes
 
-from config import (
+from config_orchestrator import (
     ISO_CLASSES,
     ISO_MIN_VOXELS,
     ISO_SAVE_OBJ,

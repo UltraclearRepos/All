@@ -3,7 +3,8 @@ Session orchestrator: camera map + US segmentation -> thyroid in the map frame.
 
 Every project script runs as its own process (the projects' module names
 collide) and gets input/output folders of one session, defined below.
-Sessions live in All/data/<session>/.
+Sessions live in All/data/<session>/. Saved recordings (raw/) are unpacked first
+with unpack_camera.py and unpack_us.py; this script reads only input/.
 
     stage "mapping"       build_map  ||  segment     (two threads at once)
     stage "attach_poses"  mapping poses interpolated to the US timestamps
@@ -34,8 +35,8 @@ ATTACH_POSES_SCRIPT = ALL_DIR / "US_reconstruction" / "scripts" / "attach_poses.
 RECONSTRUCT_SCRIPT = ALL_DIR / "US_reconstruction" / "scripts" / "reconstruct_segmentation.py"
 
 # Session folders, relative to the session root.
-CAMERA_DIR = Path("raw/camera")                    # input: one camera video + video_timestamps.csv
-US_FRAMES_DIR = Path("raw/us")                     # input: us_frames.npz
+CAMERA_MAPPING_DIR = Path("input/camera/mapping")  # frames/*.png + timestamps/*.csv (unpack_camera.py)
+US_FRAMES_DIR = Path("input/us")                   # frames/*.png + timestamps/*.csv (unpack_us.py)
 MAPPING_DIR = Path("tracking/mapping")             # map/global_map.npz, poses_mapping.npz, diagnostics
 US_SEGMENTATION_DIR = Path("us/segmentation")      # us_labels.npz (2D, no poses) [+ overlays/]
 US_POSED_DIR = Path("us/posed")                    # labels.h5 (2D labels + poses)
@@ -80,11 +81,8 @@ def run_step(name, script, arguments, session):
 
 def parse_arguments():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("session", type=Path, help="Session name in All/data (or a full path) with raw/camera and raw/us.")
+    parser.add_argument("session", type=Path, help="Session name in All/data (or a full path) with input/camera/mapping and input/us.")
     parser.add_argument("--from-stage", choices=STAGES, default=STAGES[0], help="Resume from this stage.")
-    parser.add_argument("--mapping-start-frame", type=int, default=None)
-    parser.add_argument("--mapping-end-frame", type=int, default=None)
-    parser.add_argument("--voxel-mm", type=float, nargs=3, default=None, metavar=("X", "Y", "Z"))
     parser.add_argument("--overlays", action="store_true", help="Save PNG overlays of the segmentation.")
     return parser.parse_args()
 
@@ -93,18 +91,11 @@ def main():
     arguments = parse_arguments()
     session = (DATA_DIR / arguments.session).resolve()  # an absolute path overrides DATA_DIR
 
-    def optional(flag, value):
-        if value is None:
-            return []
-        return [flag, *value] if isinstance(value, list) else [flag, value]
-
     stages = {
         "mapping": [
             ("build_map", BUILD_MAP_SCRIPT, [
-                "--input-dir", session / CAMERA_DIR,
+                "--input-dir", session / CAMERA_MAPPING_DIR,
                 "--output-dir", session / MAPPING_DIR,
-                *optional("--mapping-start-frame", arguments.mapping_start_frame),
-                *optional("--mapping-end-frame", arguments.mapping_end_frame),
             ]),
             ("segment", SEGMENT_SCRIPT, [
                 "--input-dir", session / US_FRAMES_DIR,
@@ -123,7 +114,6 @@ def main():
             ("reconstruct", RECONSTRUCT_SCRIPT, [
                 "--input-dir", session / US_POSED_DIR,
                 "--output-dir", session / US_RECONSTRUCTION_DIR,
-                *optional("--voxel-mm", arguments.voxel_mm),
             ]),
         ],
     }

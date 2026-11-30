@@ -30,9 +30,9 @@ TCP_TO_CAMERA_AXES_BY_CYLINDER_ORIENTATION = {
     ),
     "vertical": np.array(
         [
-            [0.0, 0.0, 1.0],
-            [0.0, -1.0, 0.0],
             [1.0, 0.0, 0.0],
+            [0.0, 0.0, -1.0],
+            [0.0, 1.0, 0.0],
         ]
     ),
 } # NewCamera
@@ -44,7 +44,7 @@ TCP_TO_CAMERA_AXES_BY_CYLINDER_ORIENTATION = {
 
 TRACKED_POINT_OFFSET_CAMERA_MM_BY_CYLINDER_ORIENTATION = {
     "horizontal": np.array([0.0, -22.0, -24.0]),
-    "vertical": np.array([35.0, 5.0, -3.0]),
+    "vertical": np.array([0, 0.0, 0.0]),
 } # For newCamera
 
 def get_tcp_to_camera_axes(cylinder_orientation):

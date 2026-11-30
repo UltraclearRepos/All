@@ -3,7 +3,7 @@
 import numpy as np
 from scipy.spatial.transform import Rotation, Slerp
 
-from config import CENTER, T_TCP_IMAGE, TRACKED_MAX_POSE_GAP_S
+from config_orchestrator import CENTER, TRACKED_MAX_POSE_GAP_S, get_tcp_image_transform
 from src.data_loading.sweep import save_sweep_h5
 from src.utils.logging import log_io
 
@@ -63,10 +63,11 @@ def prepare_tracked_labels(labels_npz, poses_path, out_h5):
         raise RuntimeError("No US frame overlaps the tracked pose timeline")
     print(f"[ATTACH POSES] {int(usable.sum())}/{len(labels)} frames have a pose")
 
+    tcp_to_image = np.asarray(get_tcp_image_transform(labels.shape[2], spacing_xy[0]), dtype=np.float64)
     return save_sweep_h5(
         out_h5,
         labels[usable],
-        tcp_poses[usable] @ np.asarray(T_TCP_IMAGE, dtype=np.float64),
+        tcp_poses[usable] @ tcp_to_image,
         spacing_xy,
         data_key="labels",
         dtype=np.uint16,

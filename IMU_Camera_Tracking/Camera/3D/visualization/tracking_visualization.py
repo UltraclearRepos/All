@@ -9,6 +9,7 @@ from geometry.coordinate_frames import (
     tcp_displacements_to_camera_axes,
     tcp_rotations_to_camera_axes,
 )
+from mapping.frame_folder import iterate_frames
 
 
 def continuous_rotation_vectors_degrees(rotations):
@@ -548,7 +549,7 @@ def save_top_view_video(
 
 
 def save_mapping_feature_video(
-    video_path,
+    frames_dir,
     global_map,
     output_path,
     fps,
@@ -559,12 +560,8 @@ def save_mapping_feature_video(
     These are the same 2D features selected by the map builder before SfM,
     so the overlay does not depend on a reconstructed 3D pose.
     """
-    capture = cv2.VideoCapture(str(video_path))
-    if not capture.isOpened():
-        raise FileNotFoundError(video_path)
-
-    width = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH))
-    height = int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    frame_files = {frame_file.index: frame_file for frame_file in iterate_frames(frames_dir)}
+    height, width = next(iter(frame_files.values())).read_image().shape[:2]
     writer = cv2.VideoWriter(
         str(output_path),
         cv2.VideoWriter_fourcc(*"mp4v"),
@@ -572,32 +569,16 @@ def save_mapping_feature_video(
         (width, height),
     )
     if not writer.isOpened():
-        capture.release()
         raise RuntimeError(f"Could not open video writer: {output_path}")
 
     roi_top = round(height * (1.0 - feature_roi_bottom_fraction))
-    decoded_frame = None
-    decoded_frame_index = -1
     for frame_index, keypoints, selection_bounds, selection_contour in zip(
         global_map.mapping_frames,
         global_map.mapping_feature_keypoints,
         global_map.mapping_feature_bounds,
         global_map.mapping_feature_contours,
     ):
-        target_frame = int(frame_index)
-        while decoded_frame_index < target_frame:
-            success, decoded_frame = capture.read()
-            if not success:
-                decoded_frame = None
-                break
-            decoded_frame_index += 1
-        if (
-            decoded_frame is None
-            or decoded_frame_index != target_frame
-        ):
-            continue
-        frame = decoded_frame
-
+        frame = frame_files[int(frame_index)].read_image()
         keypoints = np.rint(keypoints).astype(np.int32)
 
         output = np.zeros_like(frame)
@@ -658,7 +639,6 @@ def save_mapping_feature_video(
         )
         writer.write(output)
 
-    capture.release()
     writer.release()
 
 

@@ -231,8 +231,6 @@ class MapBuildDurations:
 @dataclass(frozen=True)
 class MapBuildConfiguration:
     feature_type: str
-    start_frame: int
-    end_frame: int
     reconstruction_method: str
     keyframe_interval: int
     boundary_frame_interval: int

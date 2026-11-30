@@ -7,17 +7,15 @@ from pathlib import Path
 SCRIPT_DIR = Path(__file__).resolve().parent
 CAMERA_DIR = SCRIPT_DIR.parent
 PROJECT_DIR = CAMERA_DIR.parent
-os.environ.setdefault("TORCH_HOME", str(PROJECT_DIR / ".venv" / "torch_cache"))
+os.environ["TORCH_HOME"] = str(PROJECT_DIR / ".venv" / "torch_cache")
 
 import cv2
 import numpy as np
 import torch
 from evaluation.mapping_evaluation import evaluate_final_mapping_poses
 from geometry.coordinate_frames import (
-    get_camera_to_tcp_transform,
     get_tracked_point_offset_camera_mm,
 )
-from geometry.tcp_poses import save_tcp_pose_track, tcp_poses_from_camera
 from mapping.adaptive_skin_mask import AdaptiveSkinMask
 from mapping.feature_matching import DEVICE, LightGlueFeatureMatching
 from mapping.skin_map_builder import SkinMapBuilder
@@ -173,18 +171,20 @@ def load_video_start_timestamp(path):
     return float(row["start_timestamp"])
 
 
-def build_map(
-    video_path,
+def run_tracking(
+    recording_name,
     output_dir,
+    data_dir,
     feature_roi_bottom_fraction,
-    video_start_timestamp,
     *,
     reconstruction_method,
     mapping_start_frame,
     mapping_end_frame,
+    tracking_start_frame,
     feature_type,
     mapping_detected_max_features,
     mapping_max_features,
+    tracking_max_features,
     keyframe_interval,
     every_frame_until_frame,
     every_frame_from_frame,
@@ -195,16 +195,35 @@ def build_map(
     seed_corners_fraction,
     cylinder_orientation,
 ):
-    """Build the frozen map: frame-by-frame mapping pass, then offline SfM/BA.
-
-    Saves output_dir/map/global_map.npz and output_dir/poses_mapping.npz
-    (TCP poses of the registered mapping frames, for US_reconstruction).
-    """
     if aruco_size_mm <= 0.0:
         raise ValueError("aruco_size_mm must be positive")
+
+    tracked_point_offset_camera_mm = get_tracked_point_offset_camera_mm(
+        cylinder_orientation
+    )
+
     feature_type = feature_type.lower()
+    if not torch.cuda.is_available() and DEVICE == "cuda":
+        raise RuntimeError("CUDA is not available in the project .venv")
+
+    data_dir = Path(data_dir)
+    video_path = next(
+        (data_dir / "video_cam1").glob(f"{recording_name}.*")
+    )
+    ground_truth_path = (
+        data_dir / "dobot" / f"{recording_name}.csv"
+    )
+    video_timestamp_path = (
+        data_dir
+        / "video_timestamps"
+        / f"{recording_name}.csv"
+    )
+
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
+    video_start_timestamp = load_video_start_timestamp(
+        video_timestamp_path
+    )
     camera_matrix = np.load(CAMERA_MATRIX_PATH)
     distortion = np.load(DISTORTION_PATH)
     mapping_adaptive_skin_mask = (
@@ -248,113 +267,6 @@ def build_map(
         save_pairing_video=SAVE_MAPPING_PAIRING_VIDEO,
     )
     map_build_wall_time_s = time.perf_counter() - map_build_started
-    # TCP poses of the mapping pass (registered keyframes) -> US_reconstruction.
-    mapping_poses_path = save_tcp_pose_track(
-        output_dir / "poses_mapping.npz",
-        timestamps=video_start_timestamp + global_map.mapping_times_s,
-        frames=global_map.mapping_frames,
-        map_to_tcp=tcp_poses_from_camera(
-            global_map.mapping_camera_positions,
-            global_map.mapping_camera_rotations,
-            get_camera_to_tcp_transform(cylinder_orientation),
-        ),
-        valid=np.ones(len(global_map.mapping_frames), dtype=bool),
-        source="mapping",
-        coordinate_frame=global_map.coordinate_frame,
-    )
-    return {
-        "global_map": global_map,
-        "map_builder": map_builder,
-        "mapping_feature_matching": mapping_feature_matching,
-        "map_build_wall_time_s": map_build_wall_time_s,
-        "mapping_poses_path": mapping_poses_path,
-    }
-
-
-def run_tracking(
-    recording_name,
-    output_dir,
-    data_dir,
-    feature_roi_bottom_fraction,
-    *,
-    reconstruction_method,
-    mapping_start_frame,
-    mapping_end_frame,
-    tracking_start_frame,
-    feature_type,
-    mapping_detected_max_features,
-    mapping_max_features,
-    tracking_max_features,
-    keyframe_interval,
-    every_frame_until_frame,
-    every_frame_from_frame,
-    boundary_frame_interval,
-    mapping_recent_pair_count,
-    mapping_motion_targets_px,
-    aruco_size_mm,
-    seed_corners_fraction,
-    cylinder_orientation,
-):
-    if aruco_size_mm <= 0.0:
-        raise ValueError("aruco_size_mm must be positive")
-
-    tracked_point_offset_camera_mm = get_tracked_point_offset_camera_mm(
-        cylinder_orientation
-    )
-    camera_to_tcp_transform = get_camera_to_tcp_transform(
-        cylinder_orientation
-    )
-
-    feature_type = feature_type.lower()
-    if not torch.cuda.is_available() and DEVICE == "cuda":
-        raise RuntimeError("CUDA is not available in the project .venv")
-
-    data_dir = Path(data_dir)
-    video_path = next(
-        (data_dir / "video_cam1").glob(f"{recording_name}.*")
-    )
-    ground_truth_path = (
-        data_dir / "dobot" / f"{recording_name}.csv"
-    )
-    video_timestamp_path = (
-        data_dir
-        / "video_timestamps"
-        / f"{recording_name}.csv"
-    )
-
-    output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    video_start_timestamp = load_video_start_timestamp(
-        video_timestamp_path
-    )
-    camera_matrix = np.load(CAMERA_MATRIX_PATH)
-    distortion = np.load(DISTORTION_PATH)
-    mapping = build_map(
-        video_path,
-        output_dir,
-        feature_roi_bottom_fraction,
-        video_start_timestamp,
-        reconstruction_method=reconstruction_method,
-        mapping_start_frame=mapping_start_frame,
-        mapping_end_frame=mapping_end_frame,
-        feature_type=feature_type,
-        mapping_detected_max_features=mapping_detected_max_features,
-        mapping_max_features=mapping_max_features,
-        keyframe_interval=keyframe_interval,
-        every_frame_until_frame=every_frame_until_frame,
-        every_frame_from_frame=every_frame_from_frame,
-        boundary_frame_interval=boundary_frame_interval,
-        mapping_recent_pair_count=mapping_recent_pair_count,
-        mapping_motion_targets_px=mapping_motion_targets_px,
-        aruco_size_mm=aruco_size_mm,
-        seed_corners_fraction=seed_corners_fraction,
-        cylinder_orientation=cylinder_orientation,
-    )
-    global_map = mapping["global_map"]
-    map_builder = mapping["map_builder"]
-    mapping_feature_matching = mapping["mapping_feature_matching"]
-    map_build_wall_time_s = mapping["map_build_wall_time_s"]
-    mapping_poses_path = mapping["mapping_poses_path"]
     (
         mapping_position_rmse,
         mapping_orientation_rmse,
@@ -433,9 +345,6 @@ def run_tracking(
     tracking_times_ms = []
     tracking_reference_position_map = None
     tracking_reference_camera_to_map_rotation = None
-    tcp_pose_timestamps = []
-    tcp_pose_frames = []
-    tcp_poses_map = []
 
     print(
         f"Frozen 3D map ready. Starting tracking at frame "
@@ -472,16 +381,10 @@ def run_tracking(
 
         position = np.full(3, np.nan)
         euler = np.full(3, np.nan)
-        tcp_pose_map = np.full((4, 4), np.nan)
 
         if result is not None:
             camera_position_map = camera_position(result["R"], result["t"])
             camera_to_map_rotation = result["R"].T
-            tcp_pose_map = tcp_poses_from_camera(
-                camera_position_map,
-                camera_to_map_rotation,
-                camera_to_tcp_transform,
-            )[0]
             tracked_point_position_map = camera_position_map + (
                 camera_to_map_rotation @ tracked_point_offset_camera_mm
             )
@@ -506,9 +409,6 @@ def run_tracking(
         )
 
         positions.append(position)
-        tcp_pose_timestamps.append(video_start_timestamp + time_s)
-        tcp_pose_frames.append(frame_index)
-        tcp_poses_map.append(tcp_pose_map)
         if was_initializing and result is not None:
             print(
                 f"Tracking initialized from global-map PnP at frame "
@@ -640,16 +540,6 @@ def run_tracking(
         output_dir / "tracking_quality_diagnostics.png"
     )
     save_results_csv(rows, csv_path)
-    # TCP poses tracked on the frozen map -> gamma_reconstruction.
-    tracking_poses_path = save_tcp_pose_track(
-        output_dir / "poses_tracking.npz",
-        timestamps=tcp_pose_timestamps,
-        frames=tcp_pose_frames,
-        map_to_tcp=np.asarray(tcp_poses_map).reshape(-1, 4, 4),
-        valid=[row["tracked"] == 1 for row in rows],
-        source="tracking",
-        coordinate_frame=global_map.coordinate_frame,
-    )
     save_timing_diagnostics(
         rows,
         timing_plot_path,
@@ -720,8 +610,6 @@ def run_tracking(
         json.dump(metrics, file, indent=2)
 
     print(f"Saved: {csv_path}")
-    print(f"Saved: {mapping_poses_path}")
-    print(f"Saved: {tracking_poses_path}")
     print(f"Saved: {camera_gt_path}")
     print(f"Saved: {position_plot_path}")
     print(f"Saved: {orientation_plot_path}")

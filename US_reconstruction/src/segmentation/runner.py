@@ -4,13 +4,14 @@ import numpy as np
 import torch
 from PIL import Image
 
-from config import (
+from config import SEGMENTATION_IMAGE_KEY
+from config_orchestrator import (
     SEGMENTATION_CHECKPOINT,
     SEGMENTATION_DEVICE,
-    SEGMENTATION_IMAGE_KEY,
     SEGMENTATION_MODEL_NAME,
     SEGMENTATION_TASKS,
 )
+from src.data_loading.frame_folder import iterate_frames
 from src.data_loading.sweep import load_sweep_h5, save_sweep_h5
 from src.segmentation.checkpoint import load_checkpoint
 from src.segmentation.common import prepare_frame, resize_mask
@@ -57,53 +58,66 @@ def load_segmentation_model():
     return model, settings, device
 
 
-@torch.inference_mode()
-def predict_masks_for_sequence(frames, model, settings, device, images_dir=None):
+def check_segmentation_tasks():
     if not SEGMENTATION_TASKS or any(task not in TASK_LABELS for task in SEGMENTATION_TASKS):
         raise ValueError('SEGMENTATION_TASKS must select "thyroid", "nodule", or both')
+
+
+@torch.inference_mode()
+def predict_mask(frame, model, settings, device):
+    """Segment one frame (H,W) -> uint16 labels (H,W)."""
+    height, width = frame.shape
+    mask = np.zeros((height, width), dtype=np.uint16)
+    prepared = prepare_frame(frame, settings["image_size"])
+    tensor = torch.from_numpy(prepared[None, None]).to(device, torch.float32)
+    tensor = tensor.repeat(1, settings["in_channels"], 1, 1)
+
+    outputs = model(tensor)
+    # Fixed label order gives nodules priority, regardless of config list order.
+    for task_name, class_id in TASK_LABELS.items():
+        if task_name not in SEGMENTATION_TASKS:
+            continue
+        if task_name not in outputs:
+            raise KeyError(
+                f"Model has no '{task_name}' output; available: {sorted(outputs)}"
+            )
+        prediction = outputs[task_name].argmax(dim=1)[0].cpu().numpy()
+        foreground = resize_mask(prediction, (height, width)) != 0
+        mask[foreground] = class_id
+    return mask
+
+
+def save_overlay(frame, mask, path):
+    low, high = np.percentile(frame[np.isfinite(frame)], (1.0, 99.0))
+    if high - low < 1e-8:
+        gray = np.zeros(frame.shape, dtype=np.uint8)
+    else:
+        gray = np.clip((frame - low) / (high - low), 0.0, 1.0)
+        gray = np.nan_to_num(gray, nan=0.0)
+        gray = np.rint(gray * 255.0).astype(np.uint8)
+
+    overlay = np.repeat(gray[..., None], 3, axis=-1).astype(np.float32)
+    for class_id in np.unique(mask):
+        if class_id == 0:
+            continue
+        pixels = mask == class_id
+        color = MASK_COLORS[(int(class_id) - 1) % len(MASK_COLORS)]
+        overlay[pixels] = 0.55 * overlay[pixels] + 0.45 * color
+
+    Image.fromarray(np.rint(overlay).astype(np.uint8), mode="RGB").save(path)
+
+
+def predict_masks_for_sequence(frames, model, settings, device, images_dir=None):
+    check_segmentation_tasks()
     count, height, width = frames.shape
     masks = np.zeros((count, height, width), dtype=np.uint16)
     if images_dir is not None:
         images_dir.mkdir(parents=True, exist_ok=True)
 
     for index, frame in enumerate(frames):
-        prepared = prepare_frame(frame, settings["image_size"])
-        tensor = torch.from_numpy(prepared[None, None]).to(device, torch.float32)
-        tensor = tensor.repeat(1, settings["in_channels"], 1, 1)
-
-        outputs = model(tensor)
-        # Fixed label order gives nodules priority, regardless of config list order.
-        for task_name, class_id in TASK_LABELS.items():
-            if task_name not in SEGMENTATION_TASKS:
-                continue
-            if task_name not in outputs:
-                raise KeyError(
-                    f"Model has no '{task_name}' output; available: {sorted(outputs)}"
-                )
-            prediction = outputs[task_name].argmax(dim=1)[0].cpu().numpy()
-            foreground = resize_mask(prediction, (height, width)) != 0
-            masks[index][foreground] = class_id
-
+        masks[index] = predict_mask(frame, model, settings, device)
         if images_dir is not None:
-            low, high = np.percentile(frame[np.isfinite(frame)], (1.0, 99.0))
-            if high - low < 1e-8:
-                gray = np.zeros(frame.shape, dtype=np.uint8)
-            else:
-                gray = np.clip((frame - low) / (high - low), 0.0, 1.0)
-                gray = np.nan_to_num(gray, nan=0.0)
-                gray = np.rint(gray * 255.0).astype(np.uint8)
-
-            overlay = np.repeat(gray[..., None], 3, axis=-1).astype(np.float32)
-            for class_id in np.unique(masks[index]):
-                if class_id == 0:
-                    continue
-                pixels = masks[index] == class_id
-                color = MASK_COLORS[(int(class_id) - 1) % len(MASK_COLORS)]
-                overlay[pixels] = 0.55 * overlay[pixels] + 0.45 * color
-
-            Image.fromarray(np.rint(overlay).astype(np.uint8), mode="RGB").save(
-                images_dir / f"frame_{index:06d}.png"
-            )
+            save_overlay(frame, masks[index], images_dir / f"frame_{index:06d}.png")
 
         processed = index + 1
         if processed % 50 == 0 or processed == count:
@@ -157,42 +171,50 @@ def segment_case(
     return output_h5
 
 
-def segment_frames_file(
-    frames_npz,
+def segment_frames_folder(
+    input_dir,
     output_npz,
-    model_name=SEGMENTATION_MODEL_NAME,
+    spacing_xy,
     images_dir=None,
-    loaded_model=None,
 ):
-    """Segment US frames that have no poses yet (tracked acquisition).
+    """Segment US frames one by one; they have no poses yet (tracked acquisition).
 
-    Input NPZ: frames (N,H,W), timestamps (N,), spacing_xy (2,).
-    Output NPZ: labels (N,H,W) uint16 (0 background, 1 thyroid, 2 nodule) at the
-    original frame size, plus the same timestamps and spacing_xy.
+    Input: folder read by iterate_frames and spacing_xy (sx, sy) [mm/px].
+    Output NPZ: labels (N,H,W) uint8 (0 background, 1 thyroid, 2 nodule) at the
+    original frame size, timestamps (N,) and spacing_xy (2,).
     """
-    log_io("SEGMENTATION (frames)", {"frames": frames_npz}, {"labels": output_npz})
-    with np.load(frames_npz, allow_pickle=False) as data:
-        frames = np.asarray(data["frames"], dtype=np.float32)
-        timestamps = np.asarray(data["timestamps"], dtype=np.float64)
-        spacing_xy = np.asarray(data["spacing_xy"], dtype=np.float64)[:2]
-
-    model, settings, device = loaded_model or load_segmentation_model()
-    masks = predict_masks_for_sequence(
-        frames, model, settings, device, images_dir=images_dir
-    )
-    classes = np.unique(masks).astype(int)
+    log_io("SEGMENTATION (frames)", {"frames": input_dir}, {"labels": output_npz})
+    check_segmentation_tasks()
     output_npz = Path(output_npz)
     output_npz.parent.mkdir(parents=True, exist_ok=True)
+    if images_dir is not None:
+        images_dir.mkdir(parents=True, exist_ok=True)
+
+    model, settings, device = load_segmentation_model()
+    masks = []
+    timestamps = []
+    for frame_file in iterate_frames(input_dir):
+        frame = frame_file.read_image()
+        timestamps.append(frame_file.read_timestamp())
+        mask = predict_mask(frame, model, settings, device)
+        masks.append(mask.astype(np.uint8))
+        if images_dir is not None:
+            save_overlay(frame, mask, images_dir / f"frame_{frame_file.index:06d}.png")
+        if len(masks) % 50 == 0:
+            print(f"[SEGMENT] frames {len(masks)}")
+
+    labels = np.stack(masks)
+    classes = np.unique(labels).astype(int)
     np.savez_compressed(
         output_npz,
-        labels=masks,
-        timestamps=timestamps,
-        spacing_xy=spacing_xy,
-        model_name=np.array(model_name),
+        labels=labels,
+        timestamps=np.asarray(timestamps, dtype=np.float64),
+        spacing_xy=np.asarray(spacing_xy, dtype=np.float64),
+        model_name=np.array(SEGMENTATION_MODEL_NAME),
         checkpoint=np.array(str(SEGMENTATION_CHECKPOINT)),
         classes=classes,
     )
-    print(f"[SEGMENT] {frames_npz} -> {output_npz}; classes={classes.tolist()}")
+    print(f"[SEGMENT] {len(labels)} frames: {input_dir} -> {output_npz}; classes={classes.tolist()}")
     return output_npz
 
 

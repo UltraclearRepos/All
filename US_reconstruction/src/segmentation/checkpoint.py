@@ -1,6 +1,6 @@
 """Load inference-only U-Net weights from a Lightning checkpoint."""
 
-from pathlib import Path, PosixPath
+from pathlib import Path, PurePosixPath
 
 import torch
 
@@ -18,9 +18,10 @@ def load_checkpoint(checkpoint_path, device):
     if not checkpoint_path.is_file():
         raise FileNotFoundError(f"Segmentation checkpoint not found: {checkpoint_path}")
 
-    # The saved training config contains pathlib.PosixPath values. Keep
+    # The saved training config contains pathlib.PosixPath values, loaded as
+    # PurePosixPath because PosixPath cannot be created on Windows. Keep
     # weights_only enabled and allow only this standard-library value type.
-    with torch.serialization.safe_globals([PosixPath]):
+    with torch.serialization.safe_globals([(PurePosixPath, "pathlib.PosixPath")]):
         checkpoint = torch.load(
             checkpoint_path,
             map_location="cpu",

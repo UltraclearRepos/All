@@ -7,8 +7,8 @@ This file is the interface to US_reconstruction (mapping pass) and
 gamma_reconstruction (tracking on the frozen map). Both read the same NPZ
 layout:
 
-    timestamps   (N,)      float64, same clock as video_timestamps [s]
-    frames       (N,)      int64, video frame index
+    timestamps   (N,)      float64, same clock as the camera frame timestamps [s]
+    frames       (N,)      int64, camera frame index
     T_map_tcp    (N, 4, 4) float64, TCP pose in map frame [mm];
                            p_map = T_map_tcp @ p_tcp. NaN when invalid.
     valid        (N,)      bool

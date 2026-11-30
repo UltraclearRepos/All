@@ -25,12 +25,9 @@ class SkinMapBuilder:
         camera_matrix,
         distortion,
         feature_matcher,
-        mapping_start_frame,
-        mapping_end_frame,
         reconstruction_method,
         keyframe_interval,
         every_frame_until_frame,
-        every_frame_from_frame,
         boundary_frame_interval,
         recent_pair_count,
         motion_targets_px,
@@ -42,8 +39,6 @@ class SkinMapBuilder:
     ):
         self.configuration = MapBuildConfiguration(
             feature_type=feature_matcher.feature_type,
-            start_frame=mapping_start_frame,
-            end_frame=mapping_end_frame,
             reconstruction_method=reconstruction_method,
             keyframe_interval=keyframe_interval,
             boundary_frame_interval=boundary_frame_interval,
@@ -69,11 +64,8 @@ class SkinMapBuilder:
             camera_matrix=camera_matrix,
             distortion=distortion,
             feature_matcher=feature_matcher,
-            start_frame=mapping_start_frame,
-            end_frame=mapping_end_frame,
             keyframe_interval=keyframe_interval,
             every_frame_until_frame=every_frame_until_frame,
-            every_frame_from_frame=every_frame_from_frame,
             boundary_frame_interval=boundary_frame_interval,
             recent_pair_count=recent_pair_count,
             motion_targets_px=motion_targets_px,
@@ -97,10 +89,10 @@ class SkinMapBuilder:
         self.last_online_wall_time_s = None
         self.last_offline_wall_time_s = None
 
-    def build(self, video_path, output_directory, diagnostics_output_dir=None,
+    def build(self, frames_dir, output_directory, diagnostics_output_dir=None,
               save_pairing_video=True):
         build_started = time.perf_counter()
-        video_path = Path(video_path)
+        frames_dir = Path(frames_dir)
         output_directory = Path(output_directory)
         diagnostics_directory = Path(
             diagnostics_output_dir
@@ -119,7 +111,7 @@ class SkinMapBuilder:
             enabled=save_pairing_video,
         ) as pair_observer:
             frame_collection = self.frame_builder.build(
-                video_path,
+                frames_dir,
                 images_directory,
                 database_path,
                 pair_observer=pair_observer,
@@ -184,7 +176,7 @@ class SkinMapBuilder:
             frozen_map=frozen_map,
             finalization=finalization,
             durations=durations,
-            video_path=video_path,
+            frames_dir=frames_dir,
             output_directory=output_directory,
             diagnostics_directory=diagnostics_directory,
             map_path=map_path,

@@ -2,6 +2,8 @@
 
     <input-dir>/labels.h5  ->  <output-dir>/thyroid_labels.npz
                                <output-dir>/surfaces/class_<id>_surface.npz/.obj, summary.json
+
+Settings: config_orchestrator.py.
 """
 
 import argparse
@@ -12,7 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
 
-from config import ISO_CLASSES, VOXEL_SIZE
+from config_orchestrator import ISO_CLASSES, SHOW_NAPARI, VOXEL_SIZE
 from src.isosurface_extraction.extract import extract_surfaces_from_labels
 from src.reconstruction.runner import reconstruct_segmentation_file
 
@@ -26,15 +28,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--input-dir", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
-    parser.add_argument("--voxel-mm", type=float, nargs=3, default=VOXEL_SIZE, metavar=("X", "Y", "Z"))
     arguments = parser.parse_args()
 
     labels_path = reconstruct_segmentation_file(
         arguments.input_dir / INPUT_FILENAME,
         arguments.output_dir / OUTPUT_FILENAME,
-        voxel=tuple(arguments.voxel_mm),
+        voxel=VOXEL_SIZE,
     )
-    extract_surfaces_from_labels(labels_path, arguments.output_dir / SURFACES_DIRNAME, ISO_CLASSES)
+    surfaces_dir = arguments.output_dir / SURFACES_DIRNAME
+    extract_surfaces_from_labels(labels_path, surfaces_dir, ISO_CLASSES)
+    if SHOW_NAPARI:
+        from src.visualization.napari_map import show_reconstruction
+
+        show_reconstruction(labels_path, surfaces_dir)
 
 
 if __name__ == "__main__":

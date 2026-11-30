@@ -1,6 +1,9 @@
 """2D segmentation of tracked US frames (no poses needed).
 
-    <input-dir>/us_frames.npz  ->  <output-dir>/us_labels.npz  (+ <output-dir>/overlays/ with --overlays)
+    <input-dir>/frames/*.png + <input-dir>/timestamps/*.csv
+        ->  <output-dir>/us_labels.npz  (+ <output-dir>/overlays/ with --overlays)
+
+Settings: config_orchestrator.py.
 """
 
 import argparse
@@ -11,9 +14,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
 
-from src.segmentation.runner import segment_frames_file
+from config_orchestrator import SPACING_XY_MM
+from src.segmentation.runner import segment_frames_folder
 
-INPUT_FILENAME = "us_frames.npz"   # frames (N,H,W), timestamps (N,) [s], spacing_xy (2,) [mm/px]
 OUTPUT_FILENAME = "us_labels.npz"  # labels (N,H,W) 0/1/2, timestamps, spacing_xy
 
 
@@ -24,9 +27,12 @@ def main():
     parser.add_argument("--overlays", action="store_true", help="Save PNG overlays of every frame.")
     arguments = parser.parse_args()
 
-    segment_frames_file(
-        arguments.input_dir / INPUT_FILENAME,
+    if SPACING_XY_MM is None:
+        raise ValueError("Set SPACING_XY_MM in config_orchestrator.py")
+    segment_frames_folder(
+        arguments.input_dir,
         arguments.output_dir / OUTPUT_FILENAME,
+        SPACING_XY_MM,
         images_dir=arguments.output_dir / "overlays" if arguments.overlays else None,
     )
 
