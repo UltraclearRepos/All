@@ -1,31 +1,13 @@
-from pathlib import Path
-
 import numpy as np
 import torch
 
-from config import (
-    BACKGROUND_THRESHOLD,
-    IMAGE_KEY,
-)
-from config_orchestrator import (
-    VOXEL_SIZE,
-    RECONSTRUCTION_MAX_PLANE_DISTANCE_MM,
-    PIXEL_SPACING,
-    CENTER,
-    CHUNK_PIXELS,
-    DEVICE,
-)
-
 from src.reconstruction.common import (
-    load_image_and_poses,
     validate_max_plane_dist,
-    is_binary_input_from_key,
     compute_volume_geometry,
     auto_chunk_pixels,
     make_world_points_block_flat,
     nearest_sample_numpy,
     apply_validity,
-    finalize_and_save,
 )
 
 
@@ -131,60 +113,3 @@ def voxel_nearest_reconstruct_torch(
     wts = wts_flat.reshape(Dy, Dx, Dz).transpose(2, 0, 1).copy()
 
     return out, wts, origin, voxel
-
-
-def reconstruct_voxel_nearest_for_file(
-    path,
-    out_root,
-    voxel=VOXEL_SIZE,
-    pixel_spacing=PIXEL_SPACING,
-    background_threshold=BACKGROUND_THRESHOLD,
-    center=CENTER,
-    chunk_pixels=CHUNK_PIXELS,
-    image_key=IMAGE_KEY,
-    device_str=DEVICE,
-    max_plane_dist=RECONSTRUCTION_MAX_PLANE_DISTANCE_MM,
-):
-    path = Path(path)
-    base = path.stem
-
-    img, Ts, (sx_attr, sy_attr), resolved_image_key = load_image_and_poses(
-        path,
-        image_key=image_key,
-    )
-
-    sx = pixel_spacing[0] if pixel_spacing else sx_attr
-    sy = pixel_spacing[1] if pixel_spacing else sy_attr
-
-    is_mask = is_binary_input_from_key(resolved_image_key)
-
-    if background_threshold is None and is_mask:
-        background_threshold = 0.5
-
-    out, wts, origin, voxel = voxel_nearest_reconstruct_torch(
-        img=img,
-        Ts=Ts,
-        sx=sx,
-        sy=sy,
-        origin=None,
-        voxel=voxel,
-        background_threshold=background_threshold,
-        center=center,
-        chunk_pixels=chunk_pixels,
-        binary_input=is_mask,
-        device_str=device_str,
-        max_plane_dist=max_plane_dist,
-    )
-
-    finalize_and_save(
-        out_root=out_root,
-        base=base,
-        volume=out,
-        weights=wts,
-        voxel=voxel,
-        origin=origin,
-        method="voxel_nearest",
-        extra={
-            "max_plane_dist": np.float32(-1.0 if max_plane_dist is None else max_plane_dist),
-        },
-    )

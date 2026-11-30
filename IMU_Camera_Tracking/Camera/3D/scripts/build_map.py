@@ -22,11 +22,12 @@ os.environ.setdefault("TORCH_HOME", str(PROJECT_DIR / ".venv" / "torch_cache"))
 import numpy as np
 
 import config_orchestrator as config
-from geometry.coordinate_frames import get_camera_to_tcp_transform
-from geometry.tcp_poses import save_tcp_pose_track, tcp_poses_from_camera
+from geometry.coordinate_frames import get_camera_to_probe_transform
+from geometry.probe_poses import save_probe_pose_track, probe_poses_from_camera
 from mapping.adaptive_skin_mask import AdaptiveSkinMask
 from mapping.feature_matching import LightGlueFeatureMatching
 from mapping.skin_map_builder import SkinMapBuilder
+from visualization.pose_plot import save_pose_plot
 from visualization.top_view_visualization import save_map_build_top_view
 from visualization.tracking_visualization import (
     save_mapping_feature_video,
@@ -77,16 +78,25 @@ def create_map_builder(feature_matching):
 
 
 def save_mapping_poses(global_map, path):
-    """TCP poses of the registered mapping keyframes -> US_reconstruction."""
-    return save_tcp_pose_track(
+    """Probe poses of the registered mapping keyframes -> US_reconstruction (and their plot)."""
+    map_to_probe = probe_poses_from_camera(
+        global_map.mapping_camera_positions,
+        global_map.mapping_camera_rotations,
+        get_camera_to_probe_transform(config.CYLINDER_ORIENTATION),
+    )
+    save_pose_plot(
+        path.with_suffix(".png"),
+        global_map.mapping_times_s,
+        map_to_probe[:, :3, 3],
+        map_to_probe[:, :3, :3],
+        "Mapping probe poses",
+        "map frame",
+    )
+    return save_probe_pose_track(
         path,
         timestamps=global_map.mapping_times_s,
         frames=global_map.mapping_frames,
-        map_to_tcp=tcp_poses_from_camera(
-            global_map.mapping_camera_positions,
-            global_map.mapping_camera_rotations,
-            get_camera_to_tcp_transform(config.CYLINDER_ORIENTATION),
-        ),
+        map_to_probe=map_to_probe,
         valid=np.ones(len(global_map.mapping_frames), dtype=bool),
         source="mapping",
         coordinate_frame=global_map.coordinate_frame,

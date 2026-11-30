@@ -12,7 +12,6 @@ os.environ["TORCH_HOME"] = str(PROJECT_DIR / ".venv" / "torch_cache")
 import cv2
 import numpy as np
 import torch
-from evaluation.mapping_evaluation import evaluate_final_mapping_poses
 from geometry.coordinate_frames import (
     get_tracked_point_offset_camera_mm,
 )
@@ -26,12 +25,11 @@ from visualization.top_view_visualization import (
     save_map_build_top_view,
     save_tracking_top_view,
 )
+from visualization.pose_plot import save_pose_plot
 from visualization.tracking_visualization import (
-    create_comparison_plots,
     diagnostic_frame,
     save_mapping_feature_video,
     save_skin_mask_initialization_diagnostics,
-    save_3d_tracking_diagnostics,
     save_timing_diagnostics,
 )
 
@@ -210,9 +208,6 @@ def run_tracking(
     video_path = next(
         (data_dir / "video_cam1").glob(f"{recording_name}.*")
     )
-    ground_truth_path = (
-        data_dir / "dobot" / f"{recording_name}.csv"
-    )
     video_timestamp_path = (
         data_dir
         / "video_timestamps"
@@ -267,19 +262,6 @@ def run_tracking(
         save_pairing_video=SAVE_MAPPING_PAIRING_VIDEO,
     )
     map_build_wall_time_s = time.perf_counter() - map_build_started
-    (
-        mapping_position_rmse,
-        mapping_orientation_rmse,
-        mapping_registered_percent,
-    ) = evaluate_final_mapping_poses(
-        global_map,
-        video_start_timestamp,
-        ground_truth_path,
-        output_dir,
-        recording_name,
-        cylinder_orientation,
-        tracked_point_offset_camera_mm,
-    )
     if SAVE_MAPPING_FEATURE_VIDEO:
         save_mapping_feature_video(
             video_path,
@@ -341,6 +323,7 @@ def run_tracking(
 
     rows = []
     positions = []
+    rotations = []
     tracking_top_view_states = []
     tracking_times_ms = []
     tracking_reference_position_map = None
@@ -380,6 +363,7 @@ def run_tracking(
         diagnostics = tracker.last_diagnostics
 
         position = np.full(3, np.nan)
+        relative_rotation = np.full((3, 3), np.nan)
         euler = np.full(3, np.nan)
 
         if result is not None:
@@ -409,6 +393,7 @@ def run_tracking(
         )
 
         positions.append(position)
+        rotations.append(relative_rotation)
         if was_initializing and result is not None:
             print(
                 f"Tracking initialized from global-map PnP at frame "
@@ -532,41 +517,26 @@ def run_tracking(
     tracking_fps = 1000.0 / average_tracking_time_ms
 
     csv_path = output_dir / "camera.csv"
-    camera_gt_path = output_dir / "camera_gt.csv"
-    position_plot_path = output_dir / "position.png"
-    orientation_plot_path = output_dir / "orientation.png"
+    pose_plot_path = output_dir / "tracking_poses.png"
     timing_plot_path = output_dir / "timing_diagnostics.png"
-    tracking_quality_plot_path = (
-        output_dir / "tracking_quality_diagnostics.png"
-    )
     save_results_csv(rows, csv_path)
     save_timing_diagnostics(
         rows,
         timing_plot_path,
         recording_name,
     )
-    save_3d_tracking_diagnostics(
-        rows,
-        ground_truth_path,
-        tracking_quality_plot_path,
+    save_pose_plot(
+        pose_plot_path,
+        [row["timestamp"] for row in rows],
+        positions,
+        rotations,
         recording_name,
-        cylinder_orientation,
-    )
-    position_rmse, orientation_rmse = create_comparison_plots(
-        rows,
-        ground_truth_path,
-        position_plot_path,
-        orientation_plot_path,
-        camera_gt_path,
-        recording_name,
-        cylinder_orientation,
+        "first tracked camera",
     )
     tracked_frames = sum(row["tracked"] for row in rows)
     tracked_percent = 100.0 * tracked_frames / len(rows)
     metrics = {
         "recording": recording_name,
-        "position_rmse_mm": float(position_rmse),
-        "orientation_rmse_deg": float(orientation_rmse),
         "tracked_percent": tracked_percent,
         "mean_tracking_time_ms": float(average_tracking_time_ms),
         "median_tracking_time_ms": float(median_tracking_time_ms),
@@ -601,37 +571,21 @@ def run_tracking(
         "cylinder_orientation": cylinder_orientation,
         "map_landmarks": len(tracker.landmarks),
         "map_candidate_landmarks": len(global_map.candidate_positions),
-        "mapping_position_rmse_mm": float(mapping_position_rmse),
-        "mapping_orientation_rmse_deg": float(mapping_orientation_rmse),
-        "mapping_registered_percent": float(mapping_registered_percent),
     }
     metrics_path = output_dir / "metrics.json"
     with metrics_path.open("w", encoding="utf-8") as file:
         json.dump(metrics, file, indent=2)
 
     print(f"Saved: {csv_path}")
-    print(f"Saved: {camera_gt_path}")
-    print(f"Saved: {position_plot_path}")
-    print(f"Saved: {orientation_plot_path}")
+    print(f"Saved: {pose_plot_path}")
     print(f"Saved: {timing_plot_path}")
-    print(f"Saved: {tracking_quality_plot_path}")
     print(f"Saved: {metrics_path}")
-    print(f"Saved: {output_dir / 'mapping_camera_vs_gt.csv'}")
-    print(f"Saved: {output_dir / 'mapping_position_vs_gt.png'}")
-    print(f"Saved: {output_dir / 'mapping_orientation_vs_gt.png'}")
     if SAVE_DIAGNOSTIC_VIDEO:
         print(f"Saved: {video_path_output}")
     if SAVE_MAP_BUILD_TOP_VIEW:
         print(f"Saved: {map_build_top_view_path}")
     if SAVE_TRACKING_TOP_VIEW:
         print(f"Saved: {tracking_top_view_path}")
-    print(f"Position RMSE: {position_rmse:.2f} mm")
-    print(f"Orientation RMSE: {orientation_rmse:.2f} deg")
-    print(
-        "Final mapping BA RMSE: "
-        f"{mapping_position_rmse:.2f} mm | "
-        f"{mapping_orientation_rmse:.2f} deg"
-    )
     print(
         f"Tracking time: mean {average_tracking_time_ms:.1f} ms/frame | "
         f"median {median_tracking_time_ms:.1f} ms | "

@@ -1,7 +1,7 @@
 """
 Real-data inputs for gamma reconstruction.
 
-- TCP poses tracked on the frozen camera map (IMU_Camera_Tracking poses_tracking.npz),
+- probe poses tracked on the frozen camera map (IMU_Camera_Tracking poses_tracking.npz),
 - thyroid voxels from US_reconstruction labels.npz (same map frame),
 - detector counts with timestamps.
 
@@ -15,18 +15,18 @@ from scipy.spatial.transform import Rotation, Slerp
 MM_PER_CM = 10.0
 
 
-def load_tcp_pose_track(path):
-    """Return valid (timestamps [s], T_map_tcp [mm] (N,4,4), coordinate_frame)."""
+def load_probe_pose_track(path):
+    """Return valid (timestamps [s], T_map_probe [mm] (N,4,4), coordinate_frame)."""
     with np.load(path, allow_pickle=False) as data:
         timestamps = np.asarray(data["timestamps"], dtype=np.float64)
-        poses = np.asarray(data["T_map_tcp"], dtype=np.float64)
+        poses = np.asarray(data["T_map_probe"], dtype=np.float64)
         valid = np.asarray(data["valid"], dtype=bool) & np.isfinite(poses).all(axis=(1, 2))
         coordinate_frame = str(data["coordinate_frame"])
     order = np.argsort(timestamps[valid])
     return timestamps[valid][order], poses[valid][order], coordinate_frame
 
 
-def interpolate_tcp_poses(track_timestamps, track_poses, query_timestamps, max_gap_s):
+def interpolate_probe_poses(track_timestamps, track_poses, query_timestamps, max_gap_s):
     """Slerp rotations / lerp translations of the pose track at query times."""
     query_timestamps = np.asarray(query_timestamps, dtype=np.float64)
     if len(track_timestamps) < 2:
@@ -49,16 +49,16 @@ def interpolate_tcp_poses(track_timestamps, track_poses, query_timestamps, max_g
     return poses, usable
 
 
-def detector_poses_from_tcp(map_to_tcp_mm, tcp_to_detector_mm):
+def detector_poses_from_probe(map_to_probe_mm, probe_to_detector_mm):
     """
     Return detector (rotations (M,3,3), translations (M,3) [cm]) in the map frame.
 
-    tcp_to_detector_mm is T_tcp_detector: the local detector frame of
+    probe_to_detector_mm is T_probe_detector: the local detector frame of
     make_detector_geometry (diodes along x, normals +z, origin at the middle
-    of the diode line) expressed in the TCP frame (TCP = bottom of the US probe).
+    of the diode line) expressed in the probe frame (bottom of the US probe).
     """
-    map_to_detector = np.asarray(map_to_tcp_mm, dtype=float) @ np.asarray(
-        tcp_to_detector_mm, dtype=float
+    map_to_detector = np.asarray(map_to_probe_mm, dtype=float) @ np.asarray(
+        probe_to_detector_mm, dtype=float
     )
     return map_to_detector[:, :3, :3].copy(), map_to_detector[:, :3, 3] / MM_PER_CM
 

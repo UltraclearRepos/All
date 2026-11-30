@@ -1,8 +1,8 @@
 """
 Gamma reconstruction on real inputs instead of the synthetic dataset:
 
-- detector poses: TCP poses tracked on the frozen camera map (IMU_Camera_Tracking
-  poses_tracking.npz) composed with T_tcp_detector,
+- detector poses: probe poses tracked on the frozen camera map (IMU_Camera_Tracking
+  poses_tracking.npz) composed with T_probe_detector,
 - candidate voxels: thyroid from US_reconstruction labels.npz (same map frame),
 - counts: detector measurements with timestamps.
 
@@ -21,10 +21,10 @@ if str(ON_MOCK_DATA_DIR) not in sys.path:
 
 from common.geometry import make_detector_geometry
 from common.tracked_inputs import (
-    detector_poses_from_tcp,
-    interpolate_tcp_poses,
+    detector_poses_from_probe,
+    interpolate_probe_poses,
     load_detector_measurements,
-    load_tcp_pose_track,
+    load_probe_pose_track,
     load_us_candidate_grid,
 )
 from common.visualization import activity_to_mbq
@@ -40,9 +40,9 @@ def make_tracked_config():
         "US_LABELS_PATH": Path("labels.npz"),  # US_reconstruction segmentation output.
         "DETECTOR_COUNTS_PATH": Path("detector_counts.npz"),  # counts (M,C), timestamps (M,).
         "OUTPUT_PATH": Path("gamma_activity.npz"),
-        # T_tcp_detector [mm]: detector frame (diodes along x, normals +z, origin at
-        # the middle of the diode line) in the TCP frame (TCP = bottom of the US probe). Placeholder.
-        "T_TCP_DETECTOR_MM": np.eye(4),
+        # T_probe_detector [mm]: detector frame (diodes along x, normals +z, origin at
+        # the middle of the diode line) in the probe frame (bottom of the US probe). Placeholder.
+        "T_PROBE_DETECTOR_MM": np.eye(4),
         "MAX_POSE_GAP_S": 0.2,  # Drop measurements without a tracked pose this close in time.
         "THYROID_LABEL_IDS": (1, 2),  # US labels: thyroid=1, nodule=2.
         "VOXEL_SIZE_CM": 0.2,  # Isotropic gamma voxel resampled from the US mask.
@@ -101,16 +101,16 @@ def run_tracked_reconstruction(overrides=None):
     config = build_tracked_config(overrides)
 
     counts, measurement_timestamps = load_detector_measurements(config["DETECTOR_COUNTS_PATH"])
-    track_timestamps, track_poses, coordinate_frame = load_tcp_pose_track(config["TRACKING_POSES_PATH"])
-    tcp_poses, has_pose = interpolate_tcp_poses(
+    track_timestamps, track_poses, coordinate_frame = load_probe_pose_track(config["TRACKING_POSES_PATH"])
+    probe_poses, has_pose = interpolate_probe_poses(
         track_timestamps, track_poses, measurement_timestamps, config["MAX_POSE_GAP_S"]
     )
     if not np.any(has_pose):
         raise RuntimeError("No detector measurement overlaps the tracked pose timeline.")
     print(f"[GAMMA TRACKED] measurements with pose: {int(has_pose.sum())}/{len(counts)}")
     counts = counts[has_pose]
-    rotations, translations = detector_poses_from_tcp(
-        tcp_poses[has_pose], config["T_TCP_DETECTOR_MM"]
+    rotations, translations = detector_poses_from_probe(
+        probe_poses[has_pose], config["T_PROBE_DETECTOR_MM"]
     )
 
     geometry = make_detector_geometry(

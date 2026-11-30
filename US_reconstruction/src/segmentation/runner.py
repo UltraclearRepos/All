@@ -4,7 +4,6 @@ import numpy as np
 import torch
 from PIL import Image
 
-from config import SEGMENTATION_IMAGE_KEY
 from config_orchestrator import (
     SEGMENTATION_CHECKPOINT,
     SEGMENTATION_DEVICE,
@@ -12,11 +11,9 @@ from config_orchestrator import (
     SEGMENTATION_TASKS,
 )
 from src.data_loading.frame_folder import iterate_frames
-from src.data_loading.sweep import load_sweep_h5, save_sweep_h5
 from src.segmentation.checkpoint import load_checkpoint
 from src.segmentation.common import prepare_frame, resize_mask
 from src.utils.logging import log_io
-from src.utils.paths import prepared_sweep_path, segmentation_path
 
 
 TASK_LABELS = {"thyroid": 1, "nodule": 2}
@@ -32,14 +29,6 @@ MASK_COLORS = np.asarray(
     ],
     dtype=np.float32,
 )
-
-
-def normalize_list(values):
-    if values is None:
-        return []
-    if isinstance(values, str):
-        return [values]
-    return list(values)
 
 
 def load_segmentation_model():
@@ -107,70 +96,6 @@ def save_overlay(frame, mask, path):
     Image.fromarray(np.rint(overlay).astype(np.uint8), mode="RGB").save(path)
 
 
-def predict_masks_for_sequence(frames, model, settings, device, images_dir=None):
-    check_segmentation_tasks()
-    count, height, width = frames.shape
-    masks = np.zeros((count, height, width), dtype=np.uint16)
-    if images_dir is not None:
-        images_dir.mkdir(parents=True, exist_ok=True)
-
-    for index, frame in enumerate(frames):
-        masks[index] = predict_mask(frame, model, settings, device)
-        if images_dir is not None:
-            save_overlay(frame, masks[index], images_dir / f"frame_{index:06d}.png")
-
-        processed = index + 1
-        if processed % 50 == 0 or processed == count:
-            print(f"[SEGMENT] frames {processed}/{count}")
-
-    return masks
-
-
-def segment_case(
-    case_name,
-    model_name=SEGMENTATION_MODEL_NAME,
-    loaded_model=None,
-):
-    source_h5 = prepared_sweep_path(case_name)
-    output_h5 = segmentation_path(case_name, model_name)
-    images_dir = output_h5.parent / "images"
-    log_io(
-        "SEGMENTATION",
-        {"sweep": source_h5},
-        {"labels": output_h5, "overlay images": images_dir},
-    )
-
-    model, settings, device = loaded_model or load_segmentation_model()
-    frames, poses, spacing_xy, _ = load_sweep_h5(
-        source_h5,
-        image_key=SEGMENTATION_IMAGE_KEY,
-    )
-    masks = predict_masks_for_sequence(
-        frames, model, settings, device, images_dir=images_dir
-    )
-    classes = np.unique(masks).astype(int)
-
-    save_sweep_h5(
-        output_h5,
-        masks,
-        poses,
-        spacing_xy,
-        data_key="labels",
-        dtype=np.uint16,
-        attrs={
-            "content_type": "segmentation_labels",
-            "model_name": model_name,
-            "checkpoint": str(SEGMENTATION_CHECKPOINT),
-            "tasks": SEGMENTATION_TASKS,
-            "model_input_size": settings["image_size"],
-            "classes": classes,
-            "source_h5": str(source_h5),
-        },
-    )
-    print(f"[SEGMENT] {source_h5} -> {output_h5}; classes={classes.tolist()}")
-    return output_h5
-
-
 def segment_frames_folder(
     input_dir,
     output_npz,
@@ -181,7 +106,7 @@ def segment_frames_folder(
 
     Input: folder read by iterate_frames and spacing_xy (sx, sy) [mm/px].
     Output NPZ: labels (N,H,W) uint8 (0 background, 1 thyroid, 2 nodule) at the
-    original frame size, timestamps (N,) and spacing_xy (2,).
+    original frame size, frames (N,), timestamps (N,) and spacing_xy (2,).
     """
     log_io("SEGMENTATION (frames)", {"frames": input_dir}, {"labels": output_npz})
     check_segmentation_tasks()
@@ -192,9 +117,11 @@ def segment_frames_folder(
 
     model, settings, device = load_segmentation_model()
     masks = []
+    frames = []
     timestamps = []
     for frame_file in iterate_frames(input_dir):
         frame = frame_file.read_image()
+        frames.append(frame_file.index)
         timestamps.append(frame_file.read_timestamp())
         mask = predict_mask(frame, model, settings, device)
         masks.append(mask.astype(np.uint8))
@@ -208,6 +135,7 @@ def segment_frames_folder(
     np.savez_compressed(
         output_npz,
         labels=labels,
+        frames=np.asarray(frames, dtype=np.int64),
         timestamps=np.asarray(timestamps, dtype=np.float64),
         spacing_xy=np.asarray(spacing_xy, dtype=np.float64),
         model_name=np.array(SEGMENTATION_MODEL_NAME),
@@ -216,18 +144,3 @@ def segment_frames_folder(
     )
     print(f"[SEGMENT] {len(labels)} frames: {input_dir} -> {output_npz}; classes={classes.tolist()}")
     return output_npz
-
-
-def segment_cases(
-    case_names,
-    model_name=SEGMENTATION_MODEL_NAME,
-):
-    loaded_model = load_segmentation_model()
-    return [
-        segment_case(
-            case_name,
-            model_name,
-            loaded_model,
-        )
-        for case_name in normalize_list(case_names)
-    ]

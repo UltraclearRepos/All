@@ -5,19 +5,7 @@ import re
 import numpy as np
 from skimage.measure import marching_cubes
 
-from config_orchestrator import (
-    ISO_CLASSES,
-    ISO_MIN_VOXELS,
-    ISO_SAVE_OBJ,
-    ISO_STEP_SIZE,
-    SEGMENTATION_RECONSTRUCTION_METHOD,
-)
-from src.utils.paths import (
-    ground_truth_labels_path,
-    ground_truth_surface_dir,
-    predicted_surface_dir,
-    segmentation_reconstruction_path,
-)
+from config_orchestrator import ISO_MIN_VOXELS, ISO_SAVE_OBJ, ISO_STEP_SIZE
 from src.utils.logging import log_io
 
 
@@ -115,50 +103,3 @@ def extract_surfaces_from_labels(labels_path, output_dir, classes=None):
         json.dump(summary, handle, indent=2)
     print(f"[ISOSURFACE] {labels_path} -> {output_dir}")
     return summary
-
-
-def extract_segmentation_surfaces_for_case(
-    case_name,
-    model_name=None,
-    reconstruction_method=SEGMENTATION_RECONSTRUCTION_METHOD,
-):
-    outputs = {}
-    gt_path = ground_truth_labels_path(case_name)
-    if gt_path.exists():
-        outputs["ground_truth"] = extract_surfaces_from_labels(
-            gt_path,
-            ground_truth_surface_dir(case_name),
-            ISO_CLASSES,
-        )
-
-    predicted_path = segmentation_reconstruction_path(
-        case_name,
-        model_name,
-        reconstruction_method,
-    )
-    if predicted_path.exists():
-        outputs["predicted"] = extract_surfaces_from_labels(
-            predicted_path,
-            predicted_surface_dir(
-                case_name,
-                model_name,
-                reconstruction_method,
-            ),
-            ISO_CLASSES,
-        )
-    return outputs
-
-
-def extract_segmentation_surfaces_for_cases(
-    case_names,
-    model_name=None,
-    reconstruction_method=SEGMENTATION_RECONSTRUCTION_METHOD,
-):
-    return {
-        case_name: extract_segmentation_surfaces_for_case(
-            case_name,
-            model_name,
-            reconstruction_method,
-        )
-        for case_name in case_names
-    }

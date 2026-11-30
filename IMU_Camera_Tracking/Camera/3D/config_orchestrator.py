@@ -8,7 +8,7 @@ CAMERA_DIR = Path(__file__).resolve().parents[1]
 CAMERA_CALIBRATION = "NewCamera_640_360_400focus"
 CAMERA_MATRIX_PATH = CAMERA_DIR / "calibrations" / CAMERA_CALIBRATION / "camera_matrix.npy"
 DISTORTION_PATH = CAMERA_DIR / "calibrations" / CAMERA_CALIBRATION / "dist_coeffs.npy"
-# Selects T_camera_tcp in geometry/coordinate_frames.py: "horizontal" or "vertical".
+# Selects T_camera_probe in geometry/coordinate_frames.py: "horizontal" or "vertical".
 CYLINDER_ORIENTATION = "vertical"
 
 # Skin region

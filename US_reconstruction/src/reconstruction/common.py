@@ -3,8 +3,6 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from src.data_loading.sweep import load_sweep_h5
-
 
 def validate_max_plane_dist(max_plane_dist):
     """Validate an optional perpendicular plane distance in millimetres."""
@@ -14,17 +12,6 @@ def validate_max_plane_dist(max_plane_dist):
     if not np.isfinite(value) or value < 0:
         raise ValueError("max_plane_dist must be finite and nonnegative, or None")
     return value
-
-
-def load_image_and_poses(path, image_key=None):
-    result = load_sweep_h5(path, image_key=image_key)
-    print(f"[INFO] file='{Path(path).name}', image_key='{result[3]}', shape={result[0].shape}")
-    return result
-
-
-def is_binary_input_from_key(image_key):
-    key_l = image_key.lower() if image_key is not None else ""
-    return ("mask" in key_l) or ("seg" in key_l) or ("label" in key_l)
 
 
 def compute_bounds_for_sequence(Ts, W, H, sx, sy, margin=5.0, center=True):
@@ -155,34 +142,6 @@ def save_reconstruction_npz(
     np.savez_compressed(path_npz, **payload)
 
 
-def finalize_and_save(
-    out_root,
-    base,
-    volume,
-    weights,
-    voxel,
-    origin,
-    method,
-    extra=None,
-):
-    out_root = Path(out_root)
-    out_root.mkdir(parents=True, exist_ok=True)
-
-    npz_path = out_root / f"{base}.npz"
-
-    save_reconstruction_npz(
-        path_npz=npz_path,
-        volume=volume,
-        weights=weights,
-        voxel_size=voxel,
-        origin=origin,
-        method=method,
-        extra=extra,
-    )
-
-    print(f"[OK] {base} [{method}] -> {npz_path.name}")
-
-
 def nearest_sample_numpy(img, frame_idx, u, v):
     """
     img: (T,H,W)
@@ -207,62 +166,6 @@ def nearest_sample_numpy(img, frame_idx, u, v):
     idx = np.flatnonzero(inside)
     if idx.size > 0:
         vals[idx] = img[frame_idx[idx], vi[idx], ui[idx]]
-
-    return vals, inside
-
-
-def bilinear_sample_grouped_numpy(img, frame_idx, u, v):
-    """
-    Grupowane bilinear sampling po klatkach.
-    """
-    Tn, H, W = img.shape
-
-    inside = (
-        (frame_idx >= 0)
-        & (frame_idx < Tn)
-        & (u >= 0.0)
-        & (u <= W - 1)
-        & (v >= 0.0)
-        & (v <= H - 1)
-    )
-
-    vals = np.zeros_like(u, dtype=np.float32)
-
-    valid_ids = np.flatnonzero(inside)
-    if valid_ids.size == 0:
-        return vals, inside
-
-    frame_valid = frame_idx[valid_ids]
-    unique_frames = np.unique(frame_valid)
-
-    for fi in unique_frames:
-        loc = valid_ids[frame_valid == fi]
-
-        uu = u[loc]
-        vv = v[loc]
-
-        u0 = np.floor(uu).astype(np.int32)
-        v0 = np.floor(vv).astype(np.int32)
-
-        u1 = np.clip(u0 + 1, 0, W - 1)
-        v1 = np.clip(v0 + 1, 0, H - 1)
-
-        du = (uu - u0).astype(np.float32)
-        dv = (vv - v0).astype(np.float32)
-
-        frame = img[int(fi)]
-
-        Ia = frame[v0, u0].astype(np.float32)
-        Ib = frame[v0, u1].astype(np.float32)
-        Ic = frame[v1, u0].astype(np.float32)
-        Id = frame[v1, u1].astype(np.float32)
-
-        wa = (1.0 - du) * (1.0 - dv)
-        wb = du * (1.0 - dv)
-        wc = (1.0 - du) * dv
-        wd = du * dv
-
-        vals[loc] = Ia * wa + Ib * wb + Ic * wc + Id * wd
 
     return vals, inside
 

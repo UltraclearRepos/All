@@ -1,16 +1,10 @@
 """Small helpers for inspecting H5 files."""
 
-from pathlib import Path
 import h5py
 
 LIKELY_IMAGE_KEYS = [
     "img", "image", "images", "frames", "sweep", "sweeps", "volume"
 ]
-
-
-def list_h5_files(root):
-    root = Path(root)
-    return sorted(list(root.rglob("*.h5")) + list(root.rglob("*.hdf5")))
 
 
 def read_h5_meta(path):

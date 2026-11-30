@@ -19,18 +19,18 @@ SPACING_XY_MM = (US_DEPTH_MM / US_IMAGE_ROWS, US_DEPTH_MM / US_IMAGE_ROWS)
 
 
 # Poses (attach_poses.py)
-# Image origin for T_TCP_IMAGE and the reconstruction: False = top-left pixel (0,0).
-# T_TCP_IMAGE below requires False.
+# Image origin for T_PROBE_IMAGE and the reconstruction: False = top-left pixel (0,0).
+# T_PROBE_IMAGE below requires False.
 CENTER = False
 
 # Depth of image row 0 below the bottom of the probe [mm]; 0 = the image starts at the probe.
 FIRST_ROW_DEPTH_MM = 0.0
 
 
-def get_tcp_image_transform(image_width_px, spacing_x_mm):
-    """Return 4x4 T_TCP_IMAGE [mm]: bottom of the probe (TCP) -> top-left pixel (0,0).
+def get_probe_image_transform(image_width_px, spacing_x_mm):
+    """Return 4x4 T_PROBE_IMAGE [mm]: bottom of the probe -> top-left pixel (0,0).
 
-    TCP = middle of the probe bottom, x along the array towards growing image columns,
+    Probe frame: origin in the middle of the probe bottom, x along the array towards growing image columns,
     y into the tissue, z = x cross y. The axes equal the image axes, so this is only a
     shift by half of the image width to the left. If the image is mirrored or not centred
     on the probe, change it here.
@@ -49,11 +49,11 @@ TRACKED_MAX_POSE_GAP_S = 1
 
 
 # Reconstruction (reconstruct_segmentation.py)
-SEGMENTATION_RECONSTRUCTION_METHOD = "voxel_nearest"  # required for labels
 VOXEL_SIZE = (0.2, 0.2, 0.2)  # XYZ [mm]
 # Maximum perpendicular voxel-to-frame distance in mm; None disables the limit.
 RECONSTRUCTION_MAX_PLANE_DISTANCE_MM = 1.0
 PIXEL_SPACING = None  # None = spacing saved in labels.h5
+BACKGROUND_THRESHOLD = 0.0  # intensity volume only: darker voxels are empty
 CHUNK_PIXELS = None
 DEVICE = "cuda"
 
