@@ -17,10 +17,10 @@ USE_ADAPTIVE_SKIN_MASK = True
 # Skin seed quadrilateral. Each corner is [x, y]: fractions of frame width and
 # height measured from that corner's nearest vertical and horizontal edges.
 SEED_CORNERS_FRACTION = {
-    "top_left": [0.4, 0.3],
-    "top_right": [0.4, 0.3],
-    "bottom_right": [0.4, 0.1],
-    "bottom_left": [0.4, 0.1],
+    "top_left": [0.1, 0.1],
+    "top_right": [0.1, 0.1],
+    "bottom_right": [0.1, 0.1],
+    "bottom_left": [0.1, 0.1],
 }
 
 # ArUco marker (map scale)

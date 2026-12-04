@@ -11,6 +11,18 @@ SEGMENTATION_CHECKPOINT = ROOT / "models" / "segmentation" / "best-epoch_001=035
 # Select either task or both. Output labels: thyroid=1, nodule=2 (nodule wins overlaps).
 SEGMENTATION_TASKS = ["thyroid"]
 SEGMENTATION_DEVICE = None  # None = cuda when available
+# Test mode: a fixed mask instead of the model (the model is then not loaded).
+# Each corner is [x, y] as fractions of the frame, measured from the TOP-LEFT pixel:
+# x = 0 left edge .. 1 right edge, y = 0 top .. 1 bottom. None = use the model.
+# Every frame gets this quadrilateral as label FIXED_MASK_LABEL (1 = thyroid, 2 = nodule).
+# FIXED_MASK_CORNERS = None
+FIXED_MASK_CORNERS = {
+    "top_left": [0.2, 0.3],
+    "top_right": [0.8, 0.3],
+    "bottom_right": [0.8, 0.5],
+    "bottom_left": [0.2, 0.5],
+}
+FIXED_MASK_LABEL = 1
 # Pixel size of the US frames (sx, sy) [mm/px]. The image fills all 512 rows (black bars
 # only on the sides) and is not stretched, so sx = sy = depth / rows.
 US_DEPTH_MM = 70.0  # depth set on the scanner

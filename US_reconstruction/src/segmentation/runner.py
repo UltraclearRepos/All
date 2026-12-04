@@ -2,9 +2,11 @@ from pathlib import Path
 
 import numpy as np
 import torch
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from config_orchestrator import (
+    FIXED_MASK_CORNERS,
+    FIXED_MASK_LABEL,
     SEGMENTATION_CHECKPOINT,
     SEGMENTATION_DEVICE,
     SEGMENTATION_MODEL_NAME,
@@ -76,6 +78,24 @@ def predict_mask(frame, model, settings, device):
     return mask
 
 
+FIXED_CORNER_NAMES = ("top_left", "top_right", "bottom_right", "bottom_left")
+
+
+def fixed_mask(height, width):
+    """Mask (H,W) uint16 filled with FIXED_MASK_LABEL inside FIXED_MASK_CORNERS."""
+    if set(FIXED_MASK_CORNERS) != set(FIXED_CORNER_NAMES):
+        raise ValueError(f"FIXED_MASK_CORNERS must contain {', '.join(FIXED_CORNER_NAMES)}")
+    polygon = []
+    for name in FIXED_CORNER_NAMES:
+        x, y = (float(value) for value in FIXED_MASK_CORNERS[name])
+        if not (0.0 <= x <= 1.0 and 0.0 <= y <= 1.0):
+            raise ValueError(f"FIXED_MASK_CORNERS[{name!r}] must be in [0, 1], got {[x, y]}")
+        polygon.append((x * (width - 1), y * (height - 1)))
+    image = Image.new("L", (width, height), 0)
+    ImageDraw.Draw(image).polygon(polygon, fill=1)
+    return np.asarray(image, dtype=np.uint16) * np.uint16(FIXED_MASK_LABEL)
+
+
 def save_overlay(frame, mask, path):
     low, high = np.percentile(frame[np.isfinite(frame)], (1.0, 99.0))
     if high - low < 1e-8:
@@ -115,7 +135,11 @@ def segment_frames_folder(
     if images_dir is not None:
         images_dir.mkdir(parents=True, exist_ok=True)
 
-    model, settings, device = load_segmentation_model()
+    use_fixed_mask = FIXED_MASK_CORNERS is not None
+    if use_fixed_mask:
+        print(f"[SEGMENT] FIXED MASK (model not used): {FIXED_MASK_CORNERS}, label={FIXED_MASK_LABEL}")
+    else:
+        model, settings, device = load_segmentation_model()
     masks = []
     frames = []
     timestamps = []
@@ -123,7 +147,10 @@ def segment_frames_folder(
         frame = frame_file.read_image()
         frames.append(frame_file.index)
         timestamps.append(frame_file.read_timestamp())
-        mask = predict_mask(frame, model, settings, device)
+        if use_fixed_mask:
+            mask = fixed_mask(*frame.shape[:2])
+        else:
+            mask = predict_mask(frame, model, settings, device)
         masks.append(mask.astype(np.uint8))
         if images_dir is not None:
             save_overlay(frame, mask, images_dir / f"frame_{frame_file.index:06d}.png")
@@ -138,8 +165,8 @@ def segment_frames_folder(
         frames=np.asarray(frames, dtype=np.int64),
         timestamps=np.asarray(timestamps, dtype=np.float64),
         spacing_xy=np.asarray(spacing_xy, dtype=np.float64),
-        model_name=np.array(SEGMENTATION_MODEL_NAME),
-        checkpoint=np.array(str(SEGMENTATION_CHECKPOINT)),
+        model_name=np.array("fixed_mask" if use_fixed_mask else SEGMENTATION_MODEL_NAME),
+        checkpoint=np.array("" if use_fixed_mask else str(SEGMENTATION_CHECKPOINT)),
         classes=classes,
     )
     print(f"[SEGMENT] {len(labels)} frames: {input_dir} -> {output_npz}; classes={classes.tolist()}")
