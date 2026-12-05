@@ -62,10 +62,10 @@ class MappingFrameBuilder:
         self.aruco_size_mm = aruco_size_mm
         self.aruco_detector = create_aruco_detector()
 
-    def build(self, frames_dir, images_directory, database_path, pair_observer=None):
+    def build(self, frames_dir, images_directory, database_path, pair_observer=None, watch=False):
         collection_started = time.perf_counter()
         setup_started = time.perf_counter()
-        first_frame_file = next(iterate_frames(frames_dir))
+        first_frame_file = next(iterate_frames(frames_dir, watch))
         start_frame = first_frame_file.index
         first_frame = first_frame_file.read_image()
         database = pycolmap.Database.open(database_path)
@@ -98,7 +98,7 @@ class MappingFrameBuilder:
             geometry_verification_seconds = 0.0
             pair_database_write_seconds = 0.0
 
-            for frame_file in iterate_frames(frames_dir):
+            for frame_file in iterate_frames(frames_dir, watch):
                 frame_index = frame_file.index
                 if not self._is_keyframe(frame_index - start_frame):
                     continue

@@ -1,6 +1,7 @@
 """Shared by unpack_camera.py, unpack_us.py and unpack_detector.py."""
 
 import argparse
+import os
 import shutil
 from pathlib import Path
 
@@ -45,19 +46,26 @@ def read_video_frames(video_path):
 class FrameWriter:
     """Writes <output-dir>/frames/<index>.png and <output-dir>/timestamps/<index>.csv."""
 
-    def __init__(self, output_dir):
+    def __init__(self, output_dir, append=False):
+        """append=False: the folders are emptied first. append=True: the frames already there
+        stay; next_index continues after the last of them."""
         self.frames_dir = output_dir / "frames"
         self.timestamps_dir = output_dir / "timestamps"
         self.count = 0
         for directory in (self.frames_dir, self.timestamps_dir):  # no leftovers of a longer recording
-            if directory.exists():
+            if directory.exists() and not append:
                 shutil.rmtree(directory)
-            directory.mkdir(parents=True)
+            directory.mkdir(parents=True, exist_ok=True)
+        self.next_index = 1 + max((int(path.stem) for path in self.timestamps_dir.glob("*.csv")), default=-1)
 
     def write(self, index, frame, timestamp):
         path = self.frames_dir / f"{index:06d}.png"
         if not cv2.imwrite(str(path), frame):
             raise RuntimeError(f"Could not write {path}")
-        # The timestamp goes last: a frame with a timestamp is complete.
-        (self.timestamps_dir / f"{index:06d}.csv").write_text(f"{timestamp:.6f}\n", encoding="utf-8")
+        # The timestamp goes last: a frame with a timestamp is complete. Written to a temporary
+        # file and renamed, so a script watching the folder never reads it half-written.
+        timestamp_path = self.timestamps_dir / f"{index:06d}.csv"
+        temporary_path = timestamp_path.with_name(timestamp_path.name + ".tmp")
+        temporary_path.write_text(f"{timestamp:.6f}\n", encoding="utf-8")
+        os.replace(temporary_path, timestamp_path)
         self.count += 1

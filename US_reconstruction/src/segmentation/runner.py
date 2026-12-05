@@ -121,10 +121,12 @@ def segment_frames_folder(
     output_npz,
     spacing_xy,
     images_dir=None,
+    watch=False,
 ):
     """Segment US frames one by one; they have no poses yet (tracked acquisition).
 
-    Input: folder read by iterate_frames and spacing_xy (sx, sy) [mm/px].
+    Input: folder read by iterate_frames (watch: frames still being recorded)
+    and spacing_xy (sx, sy) [mm/px].
     Output NPZ: labels (N,H,W) uint8 (0 background, 1 thyroid, 2 nodule) at the
     original frame size, frames (N,), timestamps (N,) and spacing_xy (2,).
     """
@@ -143,7 +145,7 @@ def segment_frames_folder(
     masks = []
     frames = []
     timestamps = []
-    for frame_file in iterate_frames(input_dir):
+    for frame_file in iterate_frames(input_dir, watch):
         frame = frame_file.read_image()
         frames.append(frame_file.index)
         timestamps.append(frame_file.read_timestamp())

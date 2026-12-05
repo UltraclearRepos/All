@@ -1,0 +1,379 @@
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { PLYLoader } from "three/addons/loaders/PLYLoader.js";
+
+// ------------------------------------------------------------------ helpers
+const $ = (id) => document.getElementById(id);
+
+async function post(path, body = {}) {
+  const response = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.detail || response.statusText);
+  return data;
+}
+
+const format = (values, digits = 1) => values.map((value) => Number(value).toFixed(digits)).join(", ");
+
+// ------------------------------------------------------------------ controls + status
+const ui = { logFrom: 0, pending: false, measuring: false, status: null };
+
+async function act(path, body) {
+  ui.pending = true;
+  $("message").textContent = "";
+  render(ui.status);
+  try {
+    return await post(path, body);
+  } catch (error) {
+    $("message").textContent = error.message;
+  } finally {
+    ui.pending = false;
+    await pollStatus();
+  }
+}
+
+$("connect").onclick = () => act("/api/connect");
+$("phase1Start").onclick = () => act("/api/phase1/start", { session: $("session").value });
+$("phase1Stop").onclick = () => act("/api/phase1/stop");
+$("phase2Start").onclick = () => act("/api/phase2/start", { session: $("session").value, detector: $("useDetector").checked });
+$("phase2Stop").onclick = () => act("/api/phase2/stop");
+$("abort").onclick = () => {
+  if (confirm("Stop all streams and kill the running stages?")) act("/api/abort");
+};
+$("measure").onclick = async () => {
+  const windowS = parseFloat($("windowS").value);
+  ui.measuring = true;
+  $("measureResult").textContent = `measuring ${windowS} s…`;
+  render(ui.status);
+  try {
+    const result = await post("/api/detector/measure", { window_s: windowS });
+    $("measureResult").innerHTML = `[${result.counts.join(", ")}] in ${result.window_s} s` +
+      (result.pose_check.ok ? "" : `<br><span class="warn">${result.pose_check.message}</span>`);
+  } catch (error) {
+    $("measureResult").textContent = error.message;
+  } finally {
+    ui.measuring = false;
+    render(ui.status);
+  }
+};
+
+function streamText(name, stream) {
+  if (!stream) return "–";
+  if (stream.error) return `<span class="error">${stream.error}</span>`;
+  if (!stream.connected) return "not connected";
+  if (name === "detector") {
+    let text = stream.measuring ? "measuring" : stream.recording ? "ready" : "connected";
+    if (stream.recording) text += `, ${stream.measurements} saved`;
+    return text;
+  }
+  let text = stream.recording ? `recording, ${stream.frames} frames` : "connected";
+  if (stream.queued > 15) text += `, ${stream.queued} queued`;
+  if (stream.replay_finished) text += " (replay finished)";
+  return text;
+}
+
+function setBadge(element, state) {
+  element.textContent = state;
+  element.className = `badge ${state}`;
+}
+
+const TRACKING_HINTS = {
+  starting: "tracking is loading: keep the probe still",
+  searching: "looking for the probe: hold it over the mapped area",
+  tracking: "OK, measurements can be taken",
+  lost: "probe lost: move back over the mapped area",
+  stalled: "no new pose",
+};
+
+function renderTracking(tracking) {
+  if (!tracking) {
+    setBadge($("trackingState"), "–");
+    $("trackingHint").textContent = "";
+    return;
+  }
+  setBadge($("trackingState"), tracking.state);
+  $("trackingHint").textContent = TRACKING_HINTS[tracking.state] +
+    (tracking.state === "stalled" ? ` for ${tracking.age_s} s` : "");
+}
+
+function render(status) {
+  if (!status) return;
+  const busy = status.busy || ui.pending;
+  const phases = status.phases;
+  const detector = status.streams.detector;
+  $("connect").disabled = busy;
+  $("phase1Start").disabled = busy;
+  $("phase1Stop").disabled = ui.pending || phases["1"] !== "recording";
+  $("phase2Start").disabled = busy;
+  $("phase2Stop").disabled = ui.pending || ui.measuring || phases["2"] !== "recording";
+  const trackingOk = Boolean(status.tracking && status.tracking.state === "tracking");
+  $("measure").disabled = ui.measuring || phases["2"] !== "recording" || !(detector && detector.recording) ||
+    detector.measuring || !trackingOk;
+  $("measure").title = trackingOk ? "" : "Enabled while tracking is OK";
+  renderTracking(status.tracking);
+  $("abort").disabled = !status.busy || ui.pending;
+  for (const id of ["session", "useDetector"]) $(id).disabled = busy;
+  setBadge($("phase1State"), phases["1"]);
+  setBadge($("phase2State"), phases["2"]);
+
+  $("streamCamera").innerHTML = streamText("camera", status.streams.camera);
+  $("streamUs").innerHTML = streamText("us", status.streams.us);
+  $("streamDetector").innerHTML = streamText("detector", detector);
+  $("currentSession").textContent = status.session || "";
+  for (const [name, id] of [["camera", "Camera"], ["us", "Us"]]) {
+    const active = Boolean(status.streams[name] && status.streams[name].connected);
+    $(`preview${id}`).hidden = !active;
+    $(`unused${id}`).hidden = active;
+  }
+  $("jobs").innerHTML = status.jobs.length
+    ? status.jobs.map((job) => `<li><span>${job.name}</span><span class="${job.state}">${job.state}</span></li>`).join("")
+    : "<li><span>none yet</span></li>";
+}
+
+async function pollStatus() {
+  try {
+    const status = await (await fetch(`/api/status?log_from=${ui.logFrom}`)).json();
+    if (!ui.status) {
+      $("session").value = status.session_name || status.default_session;
+      $("dataDir").textContent = status.data_dir + "\\";
+      $("windowS").value = status.detector_window_s;
+      if (status.replay) {
+        $("replayBadge").hidden = false;
+        $("replayBadge").textContent = `replay: ${status.replay}`;
+      }
+    }
+    ui.status = status;
+    appendLog(status.log);
+    ui.logFrom = status.log_total;
+    render(status);
+  } catch (error) {
+    $("message").textContent = "Server not reachable";
+  }
+}
+
+const MAX_LOG_CHARS = 200000;
+function appendLog(lines) {
+  if (!lines.length) return;
+  const log = $("log");
+  log.textContent += lines.join("\n") + "\n";
+  if (log.textContent.length > MAX_LOG_CHARS) log.textContent = log.textContent.slice(-MAX_LOG_CHARS / 2);
+  if ($("followLog").checked) log.scrollTop = log.scrollHeight;
+}
+
+// ------------------------------------------------------------------ 3D view (three.js, units: mm)
+const SURFACE_COLORS = { 1: 0xd9a441, 2: 0x8b4fc7 };
+const container = $("scene");
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(window.devicePixelRatio);
+renderer.setClearColor(0x12161c);
+container.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(45, 1, 1, 20000);
+camera.add(new THREE.DirectionalLight(0xffffff, 1.6));  // light from the viewer
+scene.add(camera, new THREE.HemisphereLight(0xffffff, 0x334155, 1.0));
+
+// world = map frame; in the probe-frame view its matrix is the inverse probe pose.
+const world = new THREE.Group();
+world.matrixAutoUpdate = false;
+scene.add(world);
+const surfaces = new THREE.Group();
+const probe = new THREE.Group();
+probe.matrixAutoUpdate = false;
+probe.visible = false;
+probe.add(new THREE.AxesHelper(25));  // x red, y (into tissue) green, z blue
+const trail = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.7 }));
+const earlierSources = new THREE.Group();
+const latestSource = new THREE.Group();
+latestSource.add(
+  new THREE.Mesh(new THREE.SphereGeometry(2.5, 24, 16), new THREE.MeshBasicMaterial({ color: 0xef4444 })),
+  new THREE.Mesh(  // 1-sigma ellipsoid, scaled per result
+    new THREE.SphereGeometry(1, 32, 16),
+    new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.18, depthWrite: false }),
+  ),
+);
+latestSource.visible = false;
+world.add(surfaces, probe, trail, earlierSources, latestSource);
+
+const view = {
+  mode: "map",
+  controls: null,
+  pose: null,          // THREE.Matrix4 of the last valid pose
+  poseInfo: null,
+  surfaceVersion: -1,
+  sourceCount: -1,
+  fitted: false,
+};
+
+function createControls(up) {
+  if (view.controls) view.controls.dispose();
+  camera.up.copy(up);
+  view.controls = new OrbitControls(camera, renderer.domElement);
+  view.controls.enableDamping = true;
+}
+
+function contentBounds() {
+  const box = new THREE.Box3();
+  for (const object of [surfaces, trail, earlierSources, latestSource]) {
+    if (object.visible) box.expandByObject(object);
+  }
+  return box.isEmpty() ? null : box.getBoundingSphere(new THREE.Sphere());
+}
+
+function resetView() {
+  if (view.mode === "probe") {
+    // Probe x to the right, probe y (into tissue) down, like the US image; looking along +z.
+    createControls(new THREE.Vector3(0, -1, 0));
+    camera.position.set(0, 35, -250);
+    view.controls.target.set(0, 35, 0);
+  } else {
+    createControls(new THREE.Vector3(0, 1, 0));
+    world.updateMatrixWorld(true);
+    const sphere = contentBounds() || new THREE.Sphere(new THREE.Vector3(), 100);
+    const radius = Math.max(sphere.radius, 30);
+    camera.position.copy(sphere.center).add(new THREE.Vector3(1.2, 0.9, 1.6).multiplyScalar(radius * 1.6));
+    view.controls.target.copy(sphere.center);
+  }
+  view.controls.update();
+}
+
+function applyMode() {
+  const inverse = view.mode === "probe" && view.pose ? view.pose.clone().invert() : new THREE.Matrix4();
+  world.matrix.copy(inverse);
+  world.matrixWorldNeedsUpdate = true;
+}
+
+function setMode(mode) {
+  view.mode = mode;
+  $("modeMap").classList.toggle("active", mode === "map");
+  $("modeProbe").classList.toggle("active", mode === "probe");
+  applyMode();
+  resetView();
+}
+
+$("modeMap").onclick = () => setMode("map");
+$("modeProbe").onclick = () => setMode("probe");
+$("resetView").onclick = resetView;
+$("showTrail").onchange = () => (trail.visible = $("showTrail").checked);
+$("showEarlier").onchange = () => (earlierSources.visible = $("showEarlier").checked);
+
+const plyLoader = new PLYLoader();
+async function loadSurfaces(classIds, version) {
+  const meshes = await Promise.all(classIds.map(async (classId) => {
+    const geometry = await plyLoader.loadAsync(`/api/surface/${classId}.ply?v=${version}`);
+    geometry.computeVertexNormals();
+    return new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({
+      color: SURFACE_COLORS[classId] || 0xb4b4b4,
+      transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false,
+      roughness: 0.7, metalness: 0.0,
+    }));
+  }));
+  for (const old of [...surfaces.children]) {
+    old.geometry.dispose();
+    surfaces.remove(old);
+  }
+  surfaces.add(...meshes);
+  view.fitted = false;
+}
+
+function updateSources(sources) {
+  if (sources.length === view.sourceCount) return;
+  view.sourceCount = sources.length;
+  for (const old of [...earlierSources.children]) earlierSources.remove(old);
+  const dot = new THREE.SphereGeometry(1.5, 12, 8);
+  sources.slice(0, -1).forEach((source, i) => {
+    const age = (sources.length - 1 - i) / sources.length;
+    const mesh = new THREE.Mesh(dot, new THREE.MeshBasicMaterial({ color: 0xfb923c, transparent: true, opacity: 0.9 - 0.6 * age }));
+    mesh.position.fromArray(source.source_map);
+    earlierSources.add(mesh);
+  });
+  const latest = sources[sources.length - 1];
+  latestSource.visible = Boolean(latest);
+  if (latest) {
+    latestSource.position.fromArray(latest.source_map);
+    latestSource.children[1].scale.fromArray(latest.sigma_map.map((sigma) => Math.max(sigma, 0.5)));
+  }
+  renderSourceInfo(latest, sources.length);
+}
+
+function renderSourceInfo(latest, count) {
+  if (!latest) {
+    $("sourceInfo").textContent = "No gamma result yet.";
+    return;
+  }
+  const time = new Date(latest.measurement_timestamp * 1000).toLocaleTimeString();
+  $("sourceInfo").textContent =
+    `Latest source (${time}, ${count} total): (${format(latest.source_map)}) mm map frame, ` +
+    `σ (${format(latest.sigma_map, 0)}) mm, A ${(latest.activity_bq / 1000).toFixed(1)} kBq, ` +
+    `counts [${latest.counts.join(", ")}] in ${latest.window_s} s`;
+}
+
+let scenePolling = false;
+async function pollScene() {
+  if (scenePolling) return;
+  scenePolling = true;
+  try {
+    const data = await (await fetch("/api/scene")).json();
+    if (!data.session) return;
+    if (data.surface_version !== view.surfaceVersion) {
+      view.surfaceVersion = data.surface_version;
+      await loadSurfaces(data.surfaces, data.surface_version);
+    }
+    trail.geometry.dispose();
+    trail.geometry = new THREE.BufferGeometry().setAttribute(
+      "position", new THREE.Float32BufferAttribute(data.trail.flat(), 3));
+    if (data.pose) {
+      view.pose = new THREE.Matrix4().set(...data.pose.T_map_probe.flat());
+      probe.matrix.copy(view.pose);
+      probe.matrixWorldNeedsUpdate = true;
+      probe.visible = true;
+    } else {
+      probe.visible = false;
+    }
+    view.poseInfo = data.pose;
+    updateSources(data.sources);
+    applyMode();
+    if (!view.fitted && view.mode === "map" && contentBounds()) {
+      view.fitted = true;
+      resetView();
+    }
+  } catch (error) {
+    /* the status poll reports the server */
+  } finally {
+    scenePolling = false;
+  }
+}
+
+function updateHud() {
+  const lines = [`${view.mode === "map" ? "map frame" : "probe frame"}  ·  drag: rotate, right-drag: pan, wheel: zoom`];
+  if (!surfaces.children.length) lines.push("no US reconstruction yet");
+  if (view.poseInfo) {
+    lines.push(`pose ${new Date(view.poseInfo.timestamp * 1000).toLocaleTimeString()}${view.poseInfo.valid ? "" : "  LOST"}`);
+  } else if (view.mode === "probe") {
+    lines.push("no tracked pose yet");
+  }
+  $("hud").textContent = lines.join("\n");
+}
+
+new ResizeObserver(() => {
+  const { clientWidth: width, clientHeight: height } = container;
+  renderer.setSize(width, height);
+  camera.aspect = width / Math.max(height, 1);
+  camera.updateProjectionMatrix();
+}).observe(container);
+
+renderer.setAnimationLoop(() => {
+  view.controls.update();
+  updateHud();
+  renderer.render(scene, camera);
+});
+
+// ------------------------------------------------------------------ start
+resetView();
+pollStatus();
+setInterval(pollStatus, 700);
+pollScene();
+setInterval(pollScene, 300);

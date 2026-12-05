@@ -11,6 +11,13 @@
 Poses are in the map frame of the mapping pass (same frame as poses_mapping.npz and
 the US reconstruction), probe frame from T_camera_probe in coordinate_frames.py.
 
+--watch: frames are still being recorded (real time): every step tracks only the newest
+frame and skips those that arrived meanwhile, until <input-dir>/finished exists.
+
+A run adds to the poses and tracking.csv rows of earlier runs in the output folder (plots and
+summary cover this run only); frames up to the last one in tracking.csv are skipped, so new
+frames must be numbered on after the earlier ones. A fresh run needs a new output folder.
+
 Settings: config_orchestrator.py.
 """
 
@@ -35,7 +42,7 @@ from geometry.coordinate_frames import get_camera_to_probe_transform
 from geometry.probe_poses import probe_poses_from_camera, save_probe_pose_frame
 from mapping.adaptive_skin_mask import AdaptiveSkinMask
 from mapping.feature_matching import LightGlueFeatureMatching
-from mapping.frame_folder import iterate_frames
+from mapping.frame_folder import iterate_frames, iterate_latest_frames
 from mapping.mapping_data import load_frozen_map
 from tracking.skin_map_tracker import SkinMapTracker, start_timer, elapsed_ms
 from visualization.pose_plot import save_pose_plot
@@ -70,6 +77,8 @@ def parse_arguments():
     parser.add_argument("--input-dir", type=Path, required=True, help="Frame folder of the tracking pass.")
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--max-frames", type=int, default=None, help="Stop after this many frames (testing).")
+    parser.add_argument("--watch", action="store_true", help="Track the newest frame while frames are recorded.")
+    parser.add_argument("--no-videos", action="store_true", help="Save no videos, whatever the config says.")
     return parser.parse_args()
 
 
@@ -108,6 +117,8 @@ def main():
     output_dir = arguments.output_dir
     output_dir.mkdir(parents=True, exist_ok=True)
     started = time.perf_counter()
+    save_video = config.SAVE_TRACKING_VIDEO and not arguments.no_videos
+    save_top_view = config.SAVE_TRACKING_TOP_VIEW and not arguments.no_videos
 
     map_path = arguments.map_dir / "map" / "global_map.npz"
     global_map = load_frozen_map(map_path)
@@ -117,17 +128,26 @@ def main():
 
     poses_dir = output_dir / "poses"
     poses_dir.mkdir(exist_ok=True)
-    for old_pose in poses_dir.glob("*.npz"):  # files of a previous run
-        old_pose.unlink()
-    csv_file = (output_dir / "tracking.csv").open("w", newline="", encoding="utf-8")
+    csv_path = output_dir / "tracking.csv"
+    appending = csv_path.exists() and csv_path.stat().st_size > 0
+    # Frames up to the last one tracked before belong to earlier runs (the recording
+    # numbers on after them); they are not tracked again.
+    last_earlier_frame = -1
+    if appending:
+        with csv_path.open(newline="", encoding="utf-8") as file:
+            last_earlier_frame = max((int(row["frame"]) for row in csv.DictReader(file)), default=-1)
+    csv_file = csv_path.open("a" if appending else "w", newline="", encoding="utf-8")
     csv_writer = None
 
     timestamps, frames, poses, rows = [], [], [], []
     top_view_states = []
     video_writer = None
-    for frame_file in iterate_frames(arguments.input_dir):
+    frame_files = iterate_latest_frames(arguments.input_dir) if arguments.watch else iterate_frames(arguments.input_dir)
+    for frame_file in frame_files:
         if arguments.max_frames is not None and len(frames) >= arguments.max_frames:
             break
+        if frame_file.index <= last_earlier_frame:
+            continue
         image = frame_file.read_image()
         timestamp = frame_file.read_timestamp()
 
@@ -161,13 +181,14 @@ def main():
         )
         if csv_writer is None:
             csv_writer = csv.DictWriter(csv_file, fieldnames=rows[-1].keys())
-            csv_writer.writeheader()
+            if not appending:  # appended rows go under the header of the earlier run
+                csv_writer.writeheader()
         csv_writer.writerow(rows[-1])
         csv_file.flush()
 
-        if config.SAVE_TRACKING_TOP_VIEW:
+        if save_top_view:
             top_view_states.append(create_tracking_top_view_state(tracker, result, image.shape, frame_file.index))
-        if config.SAVE_TRACKING_VIDEO:
+        if save_video:
             if video_writer is None:
                 height, width = image.shape[:2]
                 video_writer = cv2.VideoWriter(
@@ -198,7 +219,7 @@ def main():
         "Tracking probe poses", "map frame",
     )
     save_timing_diagnostics(rows, output_dir / "timing_diagnostics.png", arguments.input_dir.name)
-    if config.SAVE_TRACKING_TOP_VIEW:
+    if save_top_view:
         save_tracking_top_view(
             global_map, top_view_states, output_dir / "tracking_top_view.mp4",
             config.TOP_VIEW_VIDEO_FPS, config.TOP_VIEW_VIDEO_SIZE_PX, config.TOP_VIEW_PADDING_MM,

@@ -28,6 +28,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--input-dir", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--no-viewer", action="store_true",
+                        help="Do not open the napari window (SHOW_NAPARI), e.g. when live_session shows the result.")
     arguments = parser.parse_args()
 
     labels_path = reconstruct_segmentation_file(
@@ -37,7 +39,7 @@ def main():
     )
     surfaces_dir = arguments.output_dir / SURFACES_DIRNAME
     extract_surfaces_from_labels(labels_path, surfaces_dir, ISO_CLASSES)
-    if SHOW_NAPARI:
+    if SHOW_NAPARI and not arguments.no_viewer:
         from src.visualization.napari_map import show_reconstruction
 
         show_reconstruction(labels_path, surfaces_dir)

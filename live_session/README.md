@@ -1,0 +1,50 @@
+# Live session
+
+Streams the camera, ultrasound and gamma detector straight into the `input/` folders of a
+session (no `raw/` recording, no unpacking) and runs the stages of `orchestrator/run_session_online.py`
+on the data while it is being written: `OnlineSession(session)` builds the stage map when a phase
+starts, `run_stage(name)` runs one stage (every step is a script process).
+
+| Step | Streams | Stages |
+|---|---|---|
+| Start phase 1 | camera → `input/camera/mapping`, US → `input/us` | `mapping` (build_map + segment, `--watch`) |
+| End phase 1 | streams stop, `finished` markers | mapping finishes, then `attach_poses` + `reconstruct` |
+| Start phase 2 | camera → `input/camera/tracking` | `tracking` (track_on_map + reconstruct_gamma, `--watch`) |
+| Measure (phase 2) | one detector measurement of the set window → `input/detector/<timestamp>.csv` | gamma picks it up |
+| Stop phase 2 | streams stop, `finished` markers | tracking and gamma end (tracking always takes the newest frame, so there is no backlog) |
+
+The 3D view (three.js) shows the US surfaces in the map frame, the tracked probe (axes + trail)
+and the gamma sources (latest one with its 1σ ellipsoid). "Probe frame" shows everything
+relative to the probe (probe x right, y = into tissue down, like the US image).
+
+```powershell
+cd D:\ncn\ultraclear\All\live_session
+..\.venv\Scripts\python.exe server.py                           # real devices
+..\.venv\Scripts\python.exe server.py --replay fake/session_1   # test without devices
+```
+
+`--replay <session>`: no devices are opened; the camera, US and detector streams are played
+from the `input/` folders of an existing session at their recorded pace, as if they came live.
+A "Measure" then waits its window and takes the recorded measurement closest in time.
+
+- The session folder is typed in the page, relative to `All/data` (e.g. `online/session_1`) and
+  created when a phase starts. Phase 1 needs a new folder: it is refused when the folder
+  already exists (remove it or choose another name). Phase 2 needs the folder of its phase 1.
+- Phase 2 can be stopped and started again: it resumes, nothing of the earlier phase-2 runs is
+  removed. Camera frames are numbered on in `input/camera/tracking`, and the tracked poses,
+  detector measurements and gamma sources are added to the earlier ones (track_on_map and
+  reconstruct_gamma always add to what is in their output folders).
+- Phase 2 shows the tracking state from the pose files of the run: `starting` (track_on_map is
+  loading: keep the probe still), `searching`, `tracking` (newest pose valid and at most
+  `TRACKING_FRESH_S` old), `lost`, `stalled`. Measure is enabled only while `tracking`; after a
+  measurement the page warns when gamma will skip it: no valid pose within `MAX_POSE_GAP_S`
+  (read from reconstruct_gamma.py) of the middle of the window. Phase 1 needs no waiting:
+  mapping and segmentation take every frame, a slow start only delays them.
+- Devices: `live_config.py` (camera index/size/FPS/focus, USG DLL, detector port, default window).
+- Libraries: FastAPI + uvicorn (server), pyserial (detector), psutil (stopping stage processes),
+  vtk (surface decimation + PLY), three.js from the jsDelivr CDN (the page needs internet access
+  for it). Python packages: `requirements.txt`.
+- `reconstruct` runs with `--no-viewer`: no napari window, the page shows the result.
+
+Watch mode: a frame is complete once its `timestamps/<index>.csv` exists (written after the PNG).
+A script with `--watch` stops when its input folder contains the file `finished`.

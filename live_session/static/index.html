@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Live session</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <h1>Live session</h1>
+    <label class="session">
+      Session folder
+      <span class="data-dir" id="dataDir"></span>
+      <input id="session" type="text" spellcheck="false" placeholder="online/session_1">
+    </label>
+    <span class="badge replay" id="replayBadge" hidden></span>
+    <span class="current" id="currentSession"></span>
+  </header>
+
+  <main>
+    <section class="controls">
+      <div class="panel">
+        <div class="panel-head">
+          <h2>Devices</h2>
+          <button id="connect" title="Open the camera and the US for the preview">Connect camera + US</button>
+        </div>
+        <table class="streams">
+          <tr><th>Camera</th><td id="streamCamera">–</td></tr>
+          <tr><th>US</th><td id="streamUs">–</td></tr>
+          <tr><th>Detector</th><td id="streamDetector">–</td></tr>
+        </table>
+      </div>
+
+      <div class="panel phase" id="phase1">
+        <div class="panel-head">
+          <h2>Phase 1 · Mapping</h2>
+          <span class="badge" id="phase1State">idle</span>
+        </div>
+        <p class="hint">Camera → input/camera/mapping, US → input/us. Runs stage <code>mapping</code>
+          (build_map + segment) on the incoming frames. Ending it stops the streams, lets mapping
+          finish and runs <code>attach_poses</code> + <code>reconstruct</code>.</p>
+        <div class="buttons">
+          <button id="phase1Start" class="primary">Start phase 1</button>
+          <button id="phase1Stop" class="danger">End phase 1</button>
+        </div>
+      </div>
+
+      <div class="panel phase" id="phase2">
+        <div class="panel-head">
+          <h2>Phase 2 · Tracking + gamma</h2>
+          <span class="badge" id="phase2State">idle</span>
+        </div>
+        <p class="hint">Camera → input/camera/tracking. Runs stage <code>tracking</code>
+          (track_on_map + reconstruct_gamma) on the incoming data. Each <em>Measure</em> takes one
+          detector measurement → input/detector.</p>
+        <div class="options">
+          <label><input id="useDetector" type="checkbox" checked> Gamma detector</label>
+        </div>
+        <div class="buttons">
+          <button id="phase2Start" class="primary">Start phase 2</button>
+          <button id="phase2Stop" class="danger">Stop phase 2</button>
+        </div>
+        <div class="tracking-state">
+          Tracking <span class="badge" id="trackingState">–</span>
+          <span class="tracking-hint" id="trackingHint"></span>
+        </div>
+        <div class="measure">
+          <label>Window <input id="windowS" type="number" min="0.5" max="600" step="0.5" value="3"> s</label>
+          <button id="measure" class="primary">Measure</button>
+        </div>
+        <div class="measure-result" id="measureResult"></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>Jobs</h2>
+          <button id="abort" class="danger" title="Stop all streams and kill the running stages">Abort</button>
+        </div>
+        <ul class="jobs" id="jobs"></ul>
+        <div class="message" id="message"></div>
+      </div>
+    </section>
+
+    <section class="view">
+      <div class="view-toolbar">
+        <div class="segmented">
+          <button id="modeMap" class="active" title="Map frame: the object is fixed, the probe moves">Map frame</button>
+          <button id="modeProbe" title="Probe frame: the object moves with the tracked probe">Probe frame</button>
+        </div>
+        <label><input id="showTrail" type="checkbox" checked> Probe trail</label>
+        <label><input id="showEarlier" type="checkbox" checked> Earlier sources</label>
+        <button id="resetView">Reset view</button>
+      </div>
+      <div class="canvas-wrap">
+        <div id="scene"></div>
+        <div class="hud" id="hud"></div>
+        <div class="legend">
+          <span><i class="swatch thyroid"></i>thyroid</span>
+          <span><i class="swatch nodule"></i>nodule</span>
+          <span><i class="swatch latest"></i>latest source (1σ)</span>
+          <span><i class="swatch earlier"></i>earlier sources</span>
+        </div>
+      </div>
+      <div class="source-info" id="sourceInfo">No gamma result yet.</div>
+    </section>
+
+    <section class="side">
+      <div class="panel preview">
+        <h2>Camera</h2>
+        <img id="previewCamera" src="/preview/camera" alt="">
+        <div class="unused" id="unusedCamera" hidden>Not connected.</div>
+      </div>
+      <div class="panel preview">
+        <h2>Ultrasound</h2>
+        <img id="previewUs" src="/preview/us" alt="">
+        <div class="unused" id="unusedUs" hidden>Not connected (phase 2 does not use it).</div>
+      </div>
+      <div class="panel log-panel">
+        <div class="panel-head">
+          <h2>Log</h2>
+          <label><input id="followLog" type="checkbox" checked> Follow</label>
+        </div>
+        <pre id="log"></pre>
+      </div>
+    </section>
+  </main>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>

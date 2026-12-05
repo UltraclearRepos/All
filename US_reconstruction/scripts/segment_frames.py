@@ -3,6 +3,9 @@
     <input-dir>/frames/*.png + <input-dir>/timestamps/*.csv
         ->  <output-dir>/us_labels.npz  (+ <output-dir>/overlays/ with --overlays)
 
+--watch: frames are still being recorded; each is segmented as it arrives, until
+<input-dir>/finished exists.
+
 Settings: config_orchestrator.py.
 """
 
@@ -25,6 +28,7 @@ def main():
     parser.add_argument("--input-dir", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--overlays", action="store_true", help="Save PNG overlays of every frame.")
+    parser.add_argument("--watch", action="store_true", help="Segment frames as they are recorded.")
     arguments = parser.parse_args()
 
     if SPACING_XY_MM is None:
@@ -34,6 +38,7 @@ def main():
         arguments.output_dir / OUTPUT_FILENAME,
         SPACING_XY_MM,
         images_dir=arguments.output_dir / "overlays" if arguments.overlays else None,
+        watch=arguments.watch,
     )
 
 

@@ -4,6 +4,9 @@
         ->  <output-dir>/map/global_map.npz, <output-dir>/poses_mapping.npz,
             mapping diagnostics, build_map_summary.json
 
+--watch: frames are still being recorded; each is processed as it arrives, until
+<input-dir>/finished exists (then the offline SfM/BA part runs).
+
 Settings: config_orchestrator.py.
 """
 
@@ -39,6 +42,8 @@ def parse_arguments():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--input-dir", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--watch", action="store_true", help="Process frames as they are recorded.")
+    parser.add_argument("--no-videos", action="store_true", help="Save no videos, whatever the config says.")
     return parser.parse_args()
 
 
@@ -103,8 +108,8 @@ def save_mapping_poses(global_map, path):
     )
 
 
-def save_diagnostics(input_dir, output_dir, global_map, feature_matching):
-    if config.SAVE_MAPPING_FEATURE_VIDEO:
+def save_diagnostics(input_dir, output_dir, global_map, feature_matching, save_videos=True):
+    if config.SAVE_MAPPING_FEATURE_VIDEO and save_videos:
         save_mapping_feature_video(
             input_dir,
             global_map,
@@ -113,7 +118,7 @@ def save_diagnostics(input_dir, output_dir, global_map, feature_matching):
             config.FEATURE_ROI_BOTTOM_FRACTION,
         )
     save_skin_mask_initialization_diagnostics(feature_matching, output_dir)
-    if config.SAVE_MAP_BUILD_TOP_VIEW:
+    if config.SAVE_MAP_BUILD_TOP_VIEW and save_videos:
         save_map_build_top_view(
             global_map,
             output_dir / "map_build_top_view.mp4",
@@ -135,10 +140,11 @@ def main():
         input_dir,
         output_dir / "map",
         diagnostics_output_dir=output_dir,
-        save_pairing_video=config.SAVE_MAPPING_PAIRING_VIDEO,
+        save_pairing_video=config.SAVE_MAPPING_PAIRING_VIDEO and not arguments.no_videos,
+        watch=arguments.watch,
     )
     poses_path = save_mapping_poses(global_map, output_dir / "poses_mapping.npz")
-    save_diagnostics(input_dir, output_dir, global_map, feature_matching)
+    save_diagnostics(input_dir, output_dir, global_map, feature_matching, save_videos=not arguments.no_videos)
 
     summary = {
         "input": str(input_dir),

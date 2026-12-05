@@ -90,7 +90,7 @@ class SkinMapBuilder:
         self.last_offline_wall_time_s = None
 
     def build(self, frames_dir, output_directory, diagnostics_output_dir=None,
-              save_pairing_video=True):
+              save_pairing_video=True, watch=False):
         build_started = time.perf_counter()
         frames_dir = Path(frames_dir)
         output_directory = Path(output_directory)
@@ -115,6 +115,7 @@ class SkinMapBuilder:
                 images_directory,
                 database_path,
                 pair_observer=pair_observer,
+                watch=watch,
             )
 
         reconstruction_started = time.perf_counter()

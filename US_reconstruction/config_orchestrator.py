@@ -61,7 +61,7 @@ TRACKED_MAX_POSE_GAP_S = 1
 
 
 # Reconstruction (reconstruct_segmentation.py)
-VOXEL_SIZE = (0.2, 0.2, 0.2)  # XYZ [mm]
+VOXEL_SIZE = (0.5, 0.5, 0.5)  # XYZ [mm]
 # Maximum perpendicular voxel-to-frame distance in mm; None disables the limit.
 RECONSTRUCTION_MAX_PLANE_DISTANCE_MM = 1.0
 PIXEL_SPACING = None  # None = spacing saved in labels.h5

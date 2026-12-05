@@ -1,0 +1,65 @@
+{
+    "material": {
+        "mu": 0.555,
+        "description": "CsI(Tl) linear attenuation at 122 keV [mm^-1]"
+    },
+    "crystal": {
+        "width":  2.66,
+        "height": 2.66,
+        "length": 3,
+        "units": "mm"
+    },
+    "detectors": [
+        {
+            "id": 0, "label": "PD1",
+            "position": [66.75, 44.4, 0.0],
+            "normal":   [0.0, 0.0, 1.0],
+            "tilt_deg": [0.0, 0.0],
+            "qe": [0.9468]
+        },
+        {
+            "id": 1, "label": "PD2",
+            "position": [99.8, 0.25, 0.0],
+            "normal":   [0.0, 0.0, 1.0],
+            "tilt_deg": [0.0, 0.0],
+            "qe": [1.0107]
+        },
+        {
+            "id": 2, "label": "PD3",
+            "position": [47.25, -3.6, 0.0],
+            "normal":   [0.0, 0.0, 1.0],
+            "tilt_deg": [0.0, 0.0],
+            "qe": [1.2004]
+        },
+        {
+            "id": 3, "label": "PD4",
+            "position": [19.75, 44.4, 0.0],
+            "normal":   [0.0, 0.0, 1.0],
+            "tilt_deg": [0.0, 0.0],
+            "qe": [0.9753]
+        },
+        {
+            "id": 4, "label": "PD5",
+            "position": [-2.1, 48.95, 0.0],
+            "normal":   [0.0, 0.0, 1.0],
+            "tilt_deg": [0.0, 0.0],
+            "qe": [0.8948]
+        },
+        {
+            "id": 5, "label": "PD6",
+            "position": [-0.25, -3.6, 0.0],
+            "normal":   [0.0, 0.0, 1.0],
+            "tilt_deg": [0.0, 0.0],
+            "qe": [0.9716]
+        }
+    ],
+    "source": {
+        "activity": 0,
+        "time": 1,
+        "position": [0, 0, 0],
+        "units": "Bq, seconds",
+        "description":"activity and position needs to be estimated"
+    },
+
+    "notes": "D1, D2, D3, D4, D5, D6. 6 detectors planar distributed. All positions in mm. Normals point +z."
+} 
