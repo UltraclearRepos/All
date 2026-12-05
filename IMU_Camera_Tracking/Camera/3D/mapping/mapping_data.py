@@ -212,6 +212,38 @@ class FrozenMap:
     orientations: np.ndarray | None = None
 
 
+def load_frozen_map(path):
+    """Read a map saved by GlobalMapBuilder.save (map/global_map.npz).
+
+    Per-frame mapping feature keypoints and contours are not saved, so they come
+    back empty; tracking does not use them.
+    """
+    with np.load(path, allow_pickle=False) as data:
+        arrays = {name: data[name] for name in data.files}
+    frame_count = len(arrays["mapping_frames"])
+    return FrozenMap(
+        positions=arrays["positions"],
+        descriptors=arrays["descriptors"],
+        scores=arrays["scores"],
+        candidate_positions=arrays["candidate_positions"],
+        candidate_available_frames=arrays["candidate_available_frames"],
+        selected_candidate_indices=arrays["selected_candidate_indices"],
+        mapping_frames=arrays["mapping_frames"],
+        mapping_times_s=arrays["mapping_times_s"],
+        mapping_feature_keypoints=tuple(np.empty((0, 2), np.float32) for _ in range(frame_count)),
+        mapping_feature_bounds=arrays["mapping_feature_bounds"],
+        mapping_feature_contours=tuple(np.empty((0, 1, 2), np.int32) for _ in range(frame_count)),
+        mapping_camera_positions=arrays["mapping_camera_positions"],
+        mapping_camera_rotations=arrays["mapping_camera_rotations"],
+        mapping_camera_headings=arrays["mapping_camera_headings"],
+        mapping_reference_frame=int(arrays["mapping_reference_frame"]),
+        coordinate_frame=str(arrays["coordinate_frame"]),
+        mapping_extracted_image_count=int(arrays["mapping_extracted_image_count"]),
+        scales=arrays.get("scales"),
+        orientations=arrays.get("orientations"),
+    )
+
+
 @dataclass
 class MapFinalizationResult:
     frozen_map: FrozenMap

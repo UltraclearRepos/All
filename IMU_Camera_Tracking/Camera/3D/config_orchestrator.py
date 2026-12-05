@@ -1,4 +1,4 @@
-"""Settings used only by scripts run by the orchestrator (scripts/build_map.py)."""
+"""Settings used only by scripts run by the orchestrator (scripts/build_map.py, scripts/track_on_map.py)."""
 
 from pathlib import Path
 
@@ -9,7 +9,7 @@ CAMERA_CALIBRATION = "NewCamera_640_360_400focus"
 CAMERA_MATRIX_PATH = CAMERA_DIR / "calibrations" / CAMERA_CALIBRATION / "camera_matrix.npy"
 DISTORTION_PATH = CAMERA_DIR / "calibrations" / CAMERA_CALIBRATION / "dist_coeffs.npy"
 # Selects T_camera_probe in geometry/coordinate_frames.py: "horizontal" or "vertical".
-CYLINDER_ORIENTATION = "vertical"
+CYLINDER_ORIENTATION = "agh"
 
 # Skin region
 FEATURE_ROI_BOTTOM_FRACTION = 1.0
@@ -24,7 +24,7 @@ SEED_CORNERS_FRACTION = {
 }
 
 # ArUco marker (map scale)
-ARUCO_SIZE_MM = 10.0
+ARUCO_SIZE_MM = 20.0
 MASK_ARUCO_FEATURES = True  # Prevent the removable marker becoming a landmark.
 ARUCO_MASK_MARGIN_MM = 3.0
 
@@ -43,6 +43,12 @@ MAPPING_MAX_FEATURES = 256  # Spatially distributed features retained per map fr
 MAPPING_FEATURE_GRID_ROWS = 4  # Image grid rows used to distribute map features.
 MAPPING_FEATURE_GRID_COLUMNS = 4  # Image grid columns used to distribute map features.
 GLOBAL_MAP_REPROJECTION_ERROR_WEIGHT = 0.70  # Geometry error weight versus track length.
+
+# Tracking on the frozen map (scripts/track_on_map.py)
+TRACKING_MAX_FEATURES = 512  # Features extracted per tracked frame.
+SAVE_TRACKING_VIDEO = True  # tracking.mp4: frame with matched / outlier features.
+SAVE_TRACKING_TOP_VIEW = True  # tracking_top_view.mp4: camera over the map, seen from above.
+TRACKING_VIDEO_FPS = 10.0
 
 # Diagnostics
 SAVE_MAPPING_FEATURE_VIDEO = True

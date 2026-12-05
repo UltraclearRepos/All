@@ -1,4 +1,4 @@
-"""Shared by unpack_camera.py and unpack_us.py."""
+"""Shared by unpack_camera.py, unpack_us.py and unpack_detector.py."""
 
 import argparse
 import shutil

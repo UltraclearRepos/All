@@ -2,7 +2,7 @@
 Gamma reconstruction on real inputs instead of the synthetic dataset:
 
 - detector poses: probe poses tracked on the frozen camera map (IMU_Camera_Tracking
-  poses_tracking.npz) composed with T_probe_detector,
+  tracking/tracking/poses/, one file per frame) composed with T_probe_detector,
 - candidate voxels: thyroid from US_reconstruction labels.npz (same map frame),
 - counts: detector measurements with timestamps.
 
@@ -36,7 +36,7 @@ def make_tracked_config():
     """Inputs of the real-data run; model/algorithm settings come from run_demo."""
     demo = make_default_config()
     return {
-        "TRACKING_POSES_PATH": Path("poses_tracking.npz"),  # IMU_Camera_Tracking output.
+        "TRACKING_POSES_PATH": Path("tracking/tracking/poses"),  # IMU_Camera_Tracking output: per-frame pose folder.
         "US_LABELS_PATH": Path("labels.npz"),  # US_reconstruction segmentation output.
         "DETECTOR_COUNTS_PATH": Path("detector_counts.npz"),  # counts (M,C), timestamps (M,).
         "OUTPUT_PATH": Path("gamma_activity.npz"),

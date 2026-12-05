@@ -14,7 +14,7 @@ Usage:
 import csv
 from pathlib import Path
 
-from run_session import CAMERA_MAPPING_DIR
+from run_session import CAMERA_MAPPING_DIR, CAMERA_TRACKING_DIR
 from unpack_common import (
     FrameWriter,
     create_parser,
@@ -25,7 +25,6 @@ from unpack_common import (
 
 # Session folders, relative to the session root.
 RAW_CAMERA_DIR = Path("raw/camera")                  # <recording>.<video> + <recording>.csv (start_timestamp)
-CAMERA_TRACKING_DIR = Path("input/camera/tracking")  # frames for the later tracking on the map
 
 CAMERA_FPS = 15.0
 

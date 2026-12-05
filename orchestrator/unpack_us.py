@@ -2,9 +2,11 @@
 
     raw/us/<recording>.<video> + raw/us/<recording>.csv (timestamp,frame_index)
         ->  input/us/frames/000000.png, ... (grayscale, sides cropped) + input/us/timestamps/000000.csv, ...
+            frames 0..end-frame (default: the whole video)
 
 Usage:
     python unpack_us.py 2026-11-28_patient01
+    python unpack_us.py 2026-11-28_patient01 --end-frame 856
 """
 
 import csv
@@ -42,18 +44,26 @@ def load_timestamps(path):
 
 
 def main():
-    session = session_path(create_parser(__doc__).parse_args())
+    parser = create_parser(__doc__)
+    parser.add_argument("--end-frame", type=int, default=None,
+                        help="Last US frame to unpack (inclusive). Default: whole video.")
+    arguments = parser.parse_args()
+    if arguments.end_frame is not None and arguments.end_frame < 0:
+        parser.error("--end-frame must not be negative")
+    session = session_path(arguments)
     video_path, timestamps_path = find_recording(session / RAW_US_DIR)
     timestamps = load_timestamps(timestamps_path)
 
     writer = FrameWriter(session / US_FRAMES_DIR)
     for index, frame in enumerate(read_video_frames(video_path)):
+        if arguments.end_frame is not None and index > arguments.end_frame:
+            break
         if index not in timestamps:
             raise RuntimeError(f"{video_path} has more frames than the CSV has timestamps ({len(timestamps)})")
         writer.write(index, crop_sides(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)), timestamps[index])
         if index % 500 == 0:
             print(f"Frame {index}")
-    if writer.count != len(timestamps):
+    if arguments.end_frame is None and writer.count != len(timestamps):
         raise RuntimeError(f"{video_path} has {writer.count} frames, the CSV has {len(timestamps)} timestamps")
     print(f"US: {writer.count} frames -> {session / US_FRAMES_DIR}")
 

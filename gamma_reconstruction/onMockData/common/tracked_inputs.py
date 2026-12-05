@@ -1,7 +1,7 @@
 """
 Real-data inputs for gamma reconstruction.
 
-- probe poses tracked on the frozen camera map (IMU_Camera_Tracking poses_tracking.npz),
+- probe poses tracked on the frozen camera map (IMU_Camera_Tracking tracking/tracking/poses/, one file per frame),
 - thyroid voxels from US_reconstruction labels.npz (same map frame),
 - detector counts with timestamps.
 
@@ -9,19 +9,49 @@ Tracking and US use millimetres; everything returned here is in centimetres,
 which is the unit of the gamma forward model.
 """
 
+from pathlib import Path
+
 import numpy as np
 from scipy.spatial.transform import Rotation, Slerp
 
 MM_PER_CM = 10.0
 
 
+def load_probe_pose_frames(directory):
+    """Read tracking poses saved one file per frame (<directory>/<timestamp>.npz).
+
+    Return (timestamps (N,), T_map_probe (N,4,4), valid (N,), coordinate_frame).
+    """
+    paths = sorted(Path(directory).glob("*.npz"), key=lambda path: float(path.stem))
+    if not paths:
+        raise FileNotFoundError(f"No pose files in {directory}")
+    timestamps, poses, valid, frames_of_reference = [], [], [], set()
+    for path in paths:
+        with np.load(path, allow_pickle=False) as data:
+            timestamps.append(float(data["timestamp"]))
+            poses.append(np.asarray(data["T_map_probe"], dtype=np.float64))
+            valid.append(bool(data["valid"]))
+            frames_of_reference.add(str(data["coordinate_frame"]))
+    if len(frames_of_reference) != 1:
+        raise ValueError(f"Pose files in {directory} use different frames: {sorted(frames_of_reference)}")
+    return np.asarray(timestamps), np.asarray(poses), np.asarray(valid), frames_of_reference.pop()
+
+
 def load_probe_pose_track(path):
-    """Return valid (timestamps [s], T_map_probe [mm] (N,4,4), coordinate_frame)."""
-    with np.load(path, allow_pickle=False) as data:
-        timestamps = np.asarray(data["timestamps"], dtype=np.float64)
-        poses = np.asarray(data["T_map_probe"], dtype=np.float64)
-        valid = np.asarray(data["valid"], dtype=bool) & np.isfinite(poses).all(axis=(1, 2))
-        coordinate_frame = str(data["coordinate_frame"])
+    """Return valid (timestamps [s], T_map_probe [mm] (N,4,4), coordinate_frame).
+
+    path is a pose track NPZ (poses_mapping.npz) or the folder of per-frame
+    tracking poses (tracking/tracking/poses).
+    """
+    if Path(path).is_dir():
+        timestamps, poses, valid, coordinate_frame = load_probe_pose_frames(path)
+    else:
+        with np.load(path, allow_pickle=False) as data:
+            timestamps = np.asarray(data["timestamps"], dtype=np.float64)
+            poses = np.asarray(data["T_map_probe"], dtype=np.float64)
+            valid = np.asarray(data["valid"], dtype=bool)
+            coordinate_frame = str(data["coordinate_frame"])
+    valid = valid & np.isfinite(poses).all(axis=(1, 2))
     order = np.argsort(timestamps[valid])
     return timestamps[valid][order], poses[valid][order], coordinate_frame
 

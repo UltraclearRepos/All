@@ -21,14 +21,22 @@ import numpy as np
 # } # Jabra
 
 PROBE_TO_CAMERA_AXES_BY_CYLINDER_ORIENTATION = {
-    "horizontal": np.array(
+    "Robin": np.array(
         [
-            [0.0, -1.0, 0.0],
             [0.0, 0.0, -1.0],
-            [1.0, 0.0, 0.0],
+            [-1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
         ]
     ),
-    "vertical": np.array(
+    "agh": np.array(
+        [
+            [1.0, 0.0, 0.0],
+            [0.0, 0.0, -1.0],
+            [0.0, 1.0, 0.0],
+        ]
+    ),
+    # Synthetic session data/fake/session_1 (generate_fake_session.py): "agh" mount, known offset.
+    "fake": np.array(
         [
             [1.0, 0.0, 0.0],
             [0.0, 0.0, -1.0],
@@ -43,8 +51,9 @@ PROBE_TO_CAMERA_AXES_BY_CYLINDER_ORIENTATION = {
 # } # For jabra
 
 TRACKED_POINT_OFFSET_CAMERA_MM_BY_CYLINDER_ORIENTATION = {
-    "horizontal": np.array([0.0, -22.0, -24.0]),
-    "vertical": np.array([0, 0.0, 0.0]),
+    "Robin": np.array([0.0, 0.0, 0.0]),
+    "agh": np.array([0, 0.0, 0.0]),
+    "fake": np.array([0.0, 35.0, 65.0]),  # camera 65 mm above the skin, 35 mm in front of the probe
 } # For newCamera
 
 def get_probe_to_camera_axes(cylinder_orientation):
