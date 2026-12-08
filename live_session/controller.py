@@ -34,6 +34,7 @@ from orchestrator_link import (
     US_FRAMES_DIR,
     US_RECONSTRUCTION_DIR,
     OnlineSession,
+    print_line,
 )
 from streams import (
     CameraStream,
@@ -97,14 +98,17 @@ class Job:
         threading.Thread(target=self._run, args=(online, stages, log), daemon=True).start()
 
     def _run(self, online, stages, log):
+        def output(name, text):  # every script line: the server terminal (as run_session.py) + the page log
+            print_line(name, text)
+            log.add(f"[{name}] {text}")
+
         ok = True
         try:
             for stage in stages:
                 if self.state != "running":
                     break
-                log.add(f"[live] stage {stage}")
-                ok = online.run_stage(stage, output=lambda name, text: log.add(f"[{name}] {text}"),
-                                      on_process=self._started)
+                output("live", f"stage {stage}")
+                ok = online.run_stage(stage, output=output, on_process=self._started)
                 if not ok:
                     break
         except Exception as exc:
@@ -360,7 +364,7 @@ class Controller:
 
     # ---------------------------------------------------------------- helpers
     def say(self, text):
-        print(f"[live] {text}")
+        print_line("live", text)
         self.log.add(f"[live] {text}")
 
     def _busy(self):
@@ -493,8 +497,9 @@ class Controller:
             self.phases["2"] = "recording"
             self.say("phase 2: recording camera" + (" + detector" if detector else "") + ", tracking + gamma running")
 
-    def measure_detector(self, window_s):
-        """One detector measurement of window_s seconds (blocking) -> input/detector/<timestamp>.csv."""
+    def start_measuring(self, window_s):
+        """The detector counts without a break until stop_measuring(); every window_s seconds
+        one measurement -> input/detector/<timestamp>.csv (gamma picks each one up)."""
         if not 0.5 <= window_s <= 600:
             raise ValueError("Measurement window must be 0.5-600 s")
         with self.lock:
@@ -504,13 +509,24 @@ class Controller:
             tracking = self.tracking_status()["state"]
             if tracking != "tracking":
                 raise RuntimeError(f"Tracking is not ready ({tracking}): measure once it shows 'tracking'")
-        self.say(f"detector: measuring {window_s:g} s")
-        result = detector.measure(window_s)  # outside the lock: phase 2 can be stopped meanwhile
-        self.say(f"detector: counts {result['counts']} in {result['window_s']:g} s")
-        result = {**result, "pose_check": self._pose_check(result["timestamp"] - result["window_s"] / 2)}
-        if not result["pose_check"]["ok"]:
-            self.say(f"detector: {result['pose_check']['message']}")
-        return result
+            detector.start_measuring(window_s, self._on_measurement)
+            self.say(f"detector: measuring, one measurement every {window_s:g} s")
+
+    def stop_measuring(self):
+        with self.lock:
+            detector = self.devices.detector()
+            if not detector.measuring:
+                raise RuntimeError("The detector is not measuring")
+            detector.stop_measuring()
+            self.say(f"detector: measuring stopped, {detector.measurements} measurements saved")
+
+    def _on_measurement(self, result):
+        """Each saved window (detector thread; must not take self.lock: stop_measuring holds it
+        while it waits for that thread)."""
+        pose_check = self._pose_check(result["timestamp"] - result["window_s"] / 2)
+        self.say(f"detector: counts {result['counts']} in {result['window_s']:g} s"
+                 + ("" if pose_check["ok"] else f" - {pose_check['message']}"))
+        return {**result, "pose_check": pose_check}
 
     def _pose_check(self, pose_time):
         """Will gamma place the measurement? Same rule as reconstruct_gamma.py: the pose closest

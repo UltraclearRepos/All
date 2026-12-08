@@ -3,7 +3,7 @@
     camera    input/camera/<mapping|tracking>/frames/*.png + timestamps/*.csv
     US        input/us/frames/*.png (grayscale, sides cropped as unpack_us.py) + timestamps/*.csv
     detector  input/detector/<timestamp>.csv, one file per measurement (as unpack_detector.py),
-              one measurement per request (button in the page)
+              counting without a break between Measure and Stop measure, one file per window
 
 Every stream ends a recording with <folder>/finished, so the scripts watching
 the folder (the run_session_online stages) know that nothing more will come.
@@ -162,8 +162,8 @@ class CameraStream(FrameStream):
             raise RuntimeError(f"Camera {config.CAMERA_INDEX} could not be opened")
         if config.CAMERA_FOURCC:
             capture.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*config.CAMERA_FOURCC))
-        capture.set(cv2.CAP_PROP_FRAME_WIDTH, config.CAMERA_WIDTH)
-        capture.set(cv2.CAP_PROP_FRAME_HEIGHT, config.CAMERA_HEIGHT)
+        capture.set(cv2.CAP_PROP_FRAME_WIDTH, config.CAMERA_CAPTURE_WIDTH)
+        capture.set(cv2.CAP_PROP_FRAME_HEIGHT, config.CAMERA_CAPTURE_HEIGHT)
         capture.set(cv2.CAP_PROP_FPS, config.CAMERA_FPS)
         if config.CAMERA_FOCUS is not None:
             capture.set(cv2.CAP_PROP_AUTOFOCUS, 0)
@@ -173,25 +173,52 @@ class CameraStream(FrameStream):
             capture.release()
             raise RuntimeError("Camera gives no frames")
         height, width = frame.shape[:2]
-        if (width, height) != (config.CAMERA_WIDTH, config.CAMERA_HEIGHT):
+        if (width, height) != (config.CAMERA_CAPTURE_WIDTH, config.CAMERA_CAPTURE_HEIGHT):
             capture.release()
-            raise RuntimeError(f"Camera gives {width}x{height}, the calibration needs "
-                               f"{config.CAMERA_WIDTH}x{config.CAMERA_HEIGHT}")
-        print(f"[camera] {width}x{height} @ {capture.get(cv2.CAP_PROP_FPS):g} FPS")
+            raise RuntimeError(f"Camera gives {width}x{height}, expected "
+                               f"{config.CAMERA_CAPTURE_WIDTH}x{config.CAMERA_CAPTURE_HEIGHT}")
+        print(f"[camera] {width}x{height} -> {config.CAMERA_WIDTH}x{config.CAMERA_HEIGHT} "
+              f"@ {capture.get(cv2.CAP_PROP_FPS):g} FPS")
         self.capture = capture
+
+    @staticmethod
+    def _fit(frame):
+        """Centre-crop to the calibration aspect ratio and scale to its size (browser crop-and-scale)."""
+        height, width = frame.shape[:2]
+        target_w, target_h = config.CAMERA_WIDTH, config.CAMERA_HEIGHT
+        if (width, height) == (target_w, target_h):
+            return frame
+        if width * target_h > height * target_w:
+            crop_w, crop_h = height * target_w // target_h, height
+        else:
+            crop_w, crop_h = width, width * target_h // target_w
+        x, y = (width - crop_w) // 2, (height - crop_h) // 2
+        frame = np.ascontiguousarray(frame[y:y + crop_h, x:x + crop_w])
+        if (crop_w, crop_h) != (target_w, target_h):
+            frame = cv2.resize(frame, (target_w, target_h), interpolation=cv2.INTER_AREA)
+        return frame
 
     def _close(self):
         time.sleep(0.2)  # let the capture loop leave read()
         self.capture.release()
 
     def _capture_loop(self):
+        # A camera faster than CAMERA_FPS (the USB camera only has 30 FPS modes and DirectShow
+        # ignores CAP_PROP_FPS) is thinned to CAMERA_FPS, like the browser's exact frameRate in
+        # uclr_acquisition: the mapping settings and its processing speed assume 15 FPS.
+        period = 1.0 / config.CAMERA_FPS
+        tolerance = period / 3  # timing jitter of a frame that is due
+        next_due = 0.0
         while self.running:
             ok, frame = self.capture.read()
             timestamp = time.time()
             if not ok:
                 time.sleep(0.01)
                 continue
-            self._publish(frame, timestamp)
+            if timestamp < next_due - tolerance:
+                continue
+            next_due = next_due + period if timestamp - next_due < period else timestamp + period
+            self._publish(self._fit(frame), timestamp)
 
 
 class USGStream(FrameStream):
@@ -327,13 +354,19 @@ class ReplayFrameStream(FrameStream):
 
 # ------------------------------------------------------------------ gamma detector
 class DetectorStream:
-    """Teensy with six diodes (as uclr_acquisition/sensors/gamma_detector.py). While recording
-    (phase 2), every measure() call takes one measurement of the given length and writes
-    input/detector/<timestamp>.csv (timestamp = PC time right after the result was received
-    = end of the window)."""
+    """Teensy with six diodes (as uclr_acquisition/sensors/gamma_detector.py). The Teensy
+    reports every 500 ms "<time_ms>,<CH1..CH6>,<DELTA1..DELTA6>" (CH = cumulative counts since
+    START, DELTA = counts since the previous report) and ends a START with FINISHED.
+
+    While recording (phase 2), start_measuring() counts without a break until stop_measuring(),
+    as gamma_test.py (messquellen.TeensyReader): one long START, started again when it ends.
+    The reports are cut into consecutive windows of window_s; every full window is written as
+    input/detector/<timestamp>.csv (timestamp = PC time when the report closing the window was
+    received = end of the window). The unfinished last window is dropped."""
 
     name = "detector"
-    FINISH_TIMEOUT_S = 2.0
+    SESSION_MS = 3_600_000     # length of one START; started again when it ends
+    NO_DATA_TIMEOUT_S = 5.0
 
     def __init__(self):
         self.connected = False
@@ -341,8 +374,11 @@ class DetectorStream:
         self.error = None
         self.measurements = 0
         self.last = None
-        self.busy = threading.Lock()
+        self.window_s = None
+        self._on_measurement = None
         self._output_dir = None
+        self._thread = None
+        self._stop = threading.Event()
 
     def connect(self):
         if self.connected:
@@ -356,9 +392,8 @@ class DetectorStream:
 
     def disconnect(self):
         self.stop_recording()
-        with self.busy:  # never close the port in the middle of a measurement
-            if self.serial is not None and self.serial.is_open:
-                self.serial.close()
+        if self.serial is not None and self.serial.is_open:
+            self.serial.close()
         self.connected = False
 
     @property
@@ -367,7 +402,7 @@ class DetectorStream:
 
     @property
     def measuring(self):
-        return self.busy.locked()
+        return self._thread is not None and self._thread.is_alive()
 
     def start_recording(self, output_dir):
         """Measurements from now on go to output_dir (added to the ones already there)."""
@@ -380,64 +415,110 @@ class DetectorStream:
         self._output_dir = output_dir
 
     def stop_recording(self):
-        """Waits for a running measurement (it is saved), then <folder>/finished."""
+        """Stops measuring (the full windows are saved), then <folder>/finished."""
         if not self.recording:
             return
-        with self.busy:
-            output_dir, self._output_dir = self._output_dir, None
+        self.stop_measuring()
+        output_dir, self._output_dir = self._output_dir, None
         mark_finished(output_dir)
         print(f"[detector] {self.measurements} measurements -> {output_dir}")
 
-    def measure(self, window_s):
-        """One measurement of window_s seconds (blocking); returns what was saved."""
+    def start_measuring(self, window_s, on_measurement=None):
+        """Count without a break; every window_s one measurement. on_measurement(result) is
+        called (in the measuring thread) for each saved one and returns what status() shows."""
         if not self.recording:
             raise RuntimeError("Detector measurements are taken during phase 2")
-        if not self.busy.acquire(blocking=False):
-            raise RuntimeError("A detector measurement is already running")
-        try:
-            self.error = None
-            timestamp, counts, window_s = self._measure(float(window_s))
-            write_measurement(self._output_dir, timestamp, counts, window_s)
-            self.measurements += 1
-            self.last = {"timestamp": timestamp, "counts": counts, "window_s": window_s}
-            print(f"[detector] {window_s:g} s, counts {counts}")
-            return self.last
-        except Exception as exc:
-            self.error = f"{type(exc).__name__}: {exc}"
-            raise
-        finally:
-            self.busy.release()
+        if self.measuring:
+            raise RuntimeError("The detector is already measuring")
+        self.error, self.window_s, self._on_measurement = None, float(window_s), on_measurement
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._run_measuring, name="detector-measure", daemon=True)
+        self._thread.start()
 
-    def _measure(self, window_s):
-        """START <ms>, wait, read the last cumulative report before FINISHED."""
+    def stop_measuring(self):
+        if self._thread is None:
+            return
+        self._stop.set()
+        self._thread.join()
+        self._thread = None
+
+    def _run_measuring(self):
+        try:
+            for timestamp, counts, window_s in self._windows(self.window_s):
+                write_measurement(self._output_dir, timestamp, counts, window_s)
+                self.measurements += 1
+                result = {"timestamp": timestamp, "counts": counts, "window_s": window_s}
+                print(f"[detector] {window_s:g} s, counts {counts}")
+                if self._on_measurement is not None:
+                    try:
+                        result = self._on_measurement(result)
+                    except Exception as exc:
+                        print(f"[detector] on_measurement: {type(exc).__name__}: {exc}")
+                self.last = result
+        except Exception as exc:  # shown in the UI; measuring stops
+            self.error = f"{type(exc).__name__}: {exc}"
+            print(f"[detector] measuring stopped: {self.error}")
+
+    def _windows(self, window_s):
+        """Consecutive windows until stopped: (end timestamp, counts [6], window [s]). A window
+        ends at the report closest to window_s after its start (whole reports of the Teensy)."""
+        window_ms = window_s * 1000.0
+        counts, elapsed_ms = [0] * DETECTOR_COUNT, 0.0
+        for timestamp, delta, dt_ms in self._reports():
+            counts = [count + value for count, value in zip(counts, delta)]
+            elapsed_ms += dt_ms
+            if elapsed_ms + dt_ms / 2 >= window_ms:
+                yield timestamp, counts, elapsed_ms / 1000.0
+                counts, elapsed_ms = [0] * DETECTOR_COUNT, 0.0
+
+    def _start_command(self):
+        self.serial.write(f"START {self.SESSION_MS}\n".encode())
+
+    def _reports(self):
+        """Teensy reports until stopped: (PC time of receipt, DELTA [6], ms since the previous report)."""
         self.serial.reset_input_buffer()
-        self.serial.write(f"START {int(round(window_s * 1000))}\n".encode())
-        time.sleep(window_s)
-        received = b""
-        deadline = time.time() + self.FINISH_TIMEOUT_S
-        while b"FINISHED" not in received.upper() and time.time() < deadline:
-            time.sleep(0.05)
-            received += self.serial.read(self.serial.in_waiting or 1)
-        timestamp = time.time()
-        if b"FINISHED" not in received.upper():
-            self.serial.write(b"STOP\n")  # do not leave the Teensy counting
-        last_report = None
-        for line in received.decode(errors="ignore").splitlines():
+        self._start_command()
+        buffer, previous_ms, last_report_time = b"", None, time.time()
+        try:
+            while not self._stop.is_set():
+                chunk = self.serial.read(self.serial.in_waiting or 1)
+                now = time.time()
+                if not chunk:
+                    if now - last_report_time > self.NO_DATA_TIMEOUT_S:
+                        raise RuntimeError(f"No data from the gamma detector for {self.NO_DATA_TIMEOUT_S:g} s")
+                    time.sleep(0.01)
+                    continue
+                buffer += chunk
+                *lines, buffer = buffer.split(b"\n")
+                for raw in lines:
+                    line = raw.decode(errors="ignore").strip()
+                    if line.upper().startswith(("FINISHED", "STOPPED")):
+                        previous_ms = None  # the START ended: count on, its time starts again
+                        self._start_command()
+                        continue
+                    try:
+                        values = [float(value) for value in line.split(",")]
+                    except ValueError:
+                        continue  # status lines
+                    if len(values) != 1 + 2 * DETECTOR_COUNT:
+                        continue
+                    last_report_time = now
+                    time_ms = values[0]
+                    dt_ms = time_ms if previous_ms is None or time_ms <= previous_ms else time_ms - previous_ms
+                    previous_ms = time_ms
+                    yield now, [int(round(value)) for value in values[1 + DETECTOR_COUNT:]], dt_ms
+        finally:
             try:
-                values = [float(value) for value in line.strip().split(",")]
-            except ValueError:
-                continue  # status lines
-            if len(values) == 1 + 2 * DETECTOR_COUNT:
-                last_report = values
-        if last_report is None:
-            raise RuntimeError("No data received from the gamma detector")
-        return timestamp, [int(value) for value in last_report[1:1 + DETECTOR_COUNT]], last_report[0] / 1000.0
+                self.serial.write(b"STOP\n")  # do not leave the Teensy counting
+            except Exception:
+                pass
 
     def status(self):
         return {
             "connected": self.connected,
             "recording": self.recording,
             "measuring": self.measuring,
+            "window_s": self.window_s,
             "measurements": self.measurements,
             "last": self.last,
             "error": self.error,
@@ -445,8 +526,8 @@ class DetectorStream:
 
 
 class ReplayDetectorStream(DetectorStream):
-    """A measurement waits its window, then takes the counts (and window) of the recorded
-    measurement of an existing input/detector folder that ended closest to the replay time."""
+    """Every window: the counts (and window) of the recorded measurement of an existing
+    input/detector folder that ended closest to the replay time."""
 
     def __init__(self, source_dir, clock):
         super().__init__()
@@ -462,10 +543,10 @@ class ReplayDetectorStream(DetectorStream):
         self.stop_recording()
         self.connected = False
 
-    def _measure(self, window_s):
-        time.sleep(window_s)
-        timestamp = self.clock.now()
-        path = min(self.source_dir.glob("*.csv"), key=lambda path: abs(float(path.stem) - timestamp))
-        with path.open(newline="", encoding="utf-8") as file:
-            row = next(csv.DictReader(file))
-        return timestamp, [int(float(row[f"D{i + 1}"])) for i in range(DETECTOR_COUNT)], float(row["window_s"])
+    def _windows(self, window_s):
+        while not self._stop.wait(window_s):
+            timestamp = self.clock.now()
+            path = min(self.source_dir.glob("*.csv"), key=lambda path: abs(float(path.stem) - timestamp))
+            with path.open(newline="", encoding="utf-8") as file:
+                row = next(csv.DictReader(file))
+            yield timestamp, [int(float(row[f"D{i + 1}"])) for i in range(DETECTOR_COUNT)], float(row["window_s"])

@@ -93,6 +93,8 @@ button.danger { border-color: var(--danger); color: var(--danger); }
 .measure { display: flex; align-items: center; gap: 10px; margin-top: 10px; padding-top: 10px; border-top: 1px solid #f0f2f5; }
 .measure input { width: 60px; padding: 3px 5px; border: 1px solid var(--border); border-radius: 4px; font: inherit; }
 .measure button { margin-left: auto; min-width: 110px; }
+.measure button.stop { background: var(--danger); border-color: var(--danger); color: #fff; }
+.measure button.stop:hover:not(:disabled) { background: #9a3412; }
 .measure-result { font-family: Consolas, monospace; font-size: 12px; color: var(--muted); margin-top: 6px; min-height: 1em; }
 .measure-result .warn { color: var(--danger); font-family: "Segoe UI", system-ui, sans-serif; }
 .tracking-state { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 12px; color: var(--muted); }

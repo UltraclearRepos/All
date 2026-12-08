@@ -9,7 +9,7 @@ CAMERA_CALIBRATION = "NewCamera_640_360_400focus"
 CAMERA_MATRIX_PATH = CAMERA_DIR / "calibrations" / CAMERA_CALIBRATION / "camera_matrix.npy"
 DISTORTION_PATH = CAMERA_DIR / "calibrations" / CAMERA_CALIBRATION / "dist_coeffs.npy"
 # Selects T_camera_probe in geometry/coordinate_frames.py: "horizontal" or "vertical".
-CYLINDER_ORIENTATION = "robin"
+CYLINDER_ORIENTATION = "agh"
 
 # Skin region
 FEATURE_ROI_BOTTOM_FRACTION = 1.0
@@ -24,7 +24,7 @@ SEED_CORNERS_FRACTION = {
 }
 
 # ArUco marker (map scale)
-ARUCO_SIZE_MM = 20.0
+ARUCO_SIZE_MM = 10.0
 MASK_ARUCO_FEATURES = True  # Prevent the removable marker becoming a landmark.
 ARUCO_MASK_MARGIN_MM = 3.0
 

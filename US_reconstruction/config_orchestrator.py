@@ -15,13 +15,13 @@ SEGMENTATION_DEVICE = None  # None = cuda when available
 # Each corner is [x, y] as fractions of the frame, measured from the TOP-LEFT pixel:
 # x = 0 left edge .. 1 right edge, y = 0 top .. 1 bottom. None = use the model.
 # Every frame gets this quadrilateral as label FIXED_MASK_LABEL (1 = thyroid, 2 = nodule).
-# FIXED_MASK_CORNERS = None
-FIXED_MASK_CORNERS = {
-    "top_left": [0.2, 0.3],
-    "top_right": [0.8, 0.3],
-    "bottom_right": [0.8, 0.5],
-    "bottom_left": [0.2, 0.5],
-}
+FIXED_MASK_CORNERS = None
+# FIXED_MASK_CORNERS = {
+#     "top_left": [0.2, 0.3],
+#     "top_right": [0.8, 0.3],
+#     "bottom_right": [0.8, 0.5],
+#     "bottom_left": [0.2, 0.5],
+# }
 FIXED_MASK_LABEL = 1
 # Pixel size of the US frames (sx, sy) [mm/px]. The image fills all 512 rows (black bars
 # only on the sides) and is not stretched, so sx = sy = depth / rows.

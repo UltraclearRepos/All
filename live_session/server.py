@@ -132,14 +132,15 @@ def start_phase2(request: Phase2Request):
     return run_action(controller.start_phase2, request.session, request.detector)
 
 
-@app.post("/api/detector/measure")
-def measure_detector(request: MeasureRequest):
-    """Answers when the measurement is over, with its counts."""
-    try:
-        return controller.measure_detector(request.window_s)
-    except Exception as exc:
-        controller.say(f"error: {exc}")
-        raise HTTPException(status_code=409, detail=str(exc))
+@app.post("/api/detector/measure/start")
+def start_measuring(request: MeasureRequest):
+    """The detector counts until /stop; every window_s one measurement (shown in /api/status)."""
+    return run_action(controller.start_measuring, request.window_s)
+
+
+@app.post("/api/detector/measure/stop")
+def stop_measuring():
+    return run_action(controller.stop_measuring)
 
 
 @app.post("/api/phase2/stop")

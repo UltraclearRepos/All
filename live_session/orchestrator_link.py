@@ -22,6 +22,7 @@ from run_session_online import (  # noqa: E402
     US_RECONSTRUCTION_DIR,
     OnlineSession,
 )
+from run_session_online import say as print_line  # noqa: E402  "[name] text" to the terminal, thread-safe
 from unpack_common import FrameWriter  # noqa: E402
 from unpack_detector import DETECTOR_COUNT  # noqa: E402
 from unpack_us import crop_sides as crop_us_sides  # noqa: E402
@@ -42,5 +43,5 @@ __all__ = [
     "CAMERA_MAPPING_DIR", "CAMERA_TRACKING_DIR", "DATA_DIR", "DETECTOR_DIR", "FINISHED_MARKER",
     "GAMMA_DIR", "LOGS_DIR", "MAPPING_DIR", "TRACKING_DIR", "US_FRAMES_DIR", "US_RECONSTRUCTION_DIR",
     "OnlineSession", "FrameWriter", "DETECTOR_COUNT", "crop_us_sides", "ORCHESTRATOR_DIR",
-    "GAMMA_MAX_POSE_GAP_S",
+    "GAMMA_MAX_POSE_GAP_S", "print_line",
 ]

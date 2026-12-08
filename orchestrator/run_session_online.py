@@ -102,7 +102,7 @@ class OnlineSession:
                     "--input-dir", session / CAMERA_MAPPING_DIR,
                     "--output-dir", session / MAPPING_DIR,
                     "--watch",
-                    "--no-videos",  # diagnostics only: the live_session page shows the result
+                    # "--no-videos",  # diagnostics only: the live_session page shows the result
                 ]),
                 ("segment", SEGMENT_SCRIPT, [
                     "--input-dir", session / US_FRAMES_DIR,

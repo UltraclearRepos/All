@@ -19,7 +19,7 @@ async function post(path, body = {}) {
 const format = (values, digits = 1) => values.map((value) => Number(value).toFixed(digits)).join(", ");
 
 // ------------------------------------------------------------------ controls + status
-const ui = { logFrom: 0, pending: false, measuring: false, status: null };
+const ui = { logFrom: 0, pending: false, status: null };
 
 async function act(path, body) {
   ui.pending = true;
@@ -43,22 +43,26 @@ $("phase2Stop").onclick = () => act("/api/phase2/stop");
 $("abort").onclick = () => {
   if (confirm("Stop all streams and kill the running stages?")) act("/api/abort");
 };
-$("measure").onclick = async () => {
-  const windowS = parseFloat($("windowS").value);
-  ui.measuring = true;
-  $("measureResult").textContent = `measuring ${windowS} s…`;
-  render(ui.status);
-  try {
-    const result = await post("/api/detector/measure", { window_s: windowS });
-    $("measureResult").innerHTML = `[${result.counts.join(", ")}] in ${result.window_s} s` +
-      (result.pose_check.ok ? "" : `<br><span class="warn">${result.pose_check.message}</span>`);
-  } catch (error) {
-    $("measureResult").textContent = error.message;
-  } finally {
-    ui.measuring = false;
-    render(ui.status);
-  }
+// Measure: the detector counts without a break, one measurement per window, until Stop measure.
+$("measure").onclick = () => {
+  const detector = ui.status && ui.status.streams.detector;
+  if (detector && detector.measuring) act("/api/detector/measure/stop");
+  else act("/api/detector/measure/start", { window_s: parseFloat($("windowS").value) });
 };
+
+function measureText(detector) {
+  if (!detector) return "";
+  const last = detector.last;
+  let text = detector.measuring ? `measuring, one result every ${detector.window_s} s` : "";
+  if (last) {
+    const time = new Date(last.timestamp * 1000).toLocaleTimeString();
+    text += `${text ? "<br>" : ""}last (${time}): [${last.counts.join(", ")}] in ${last.window_s} s`;
+    if (last.pose_check && !last.pose_check.ok) text += `<br><span class="warn">${last.pose_check.message}</span>`;
+  } else if (detector.measuring) {
+    text += "…";
+  }
+  return text;
+}
 
 function streamText(name, stream) {
   if (!stream) return "–";
@@ -108,11 +112,17 @@ function render(status) {
   $("phase1Start").disabled = busy;
   $("phase1Stop").disabled = ui.pending || phases["1"] !== "recording";
   $("phase2Start").disabled = busy;
-  $("phase2Stop").disabled = ui.pending || ui.measuring || phases["2"] !== "recording";
+  $("phase2Stop").disabled = ui.pending || phases["2"] !== "recording";
   const trackingOk = Boolean(status.tracking && status.tracking.state === "tracking");
-  $("measure").disabled = ui.measuring || phases["2"] !== "recording" || !(detector && detector.recording) ||
-    detector.measuring || !trackingOk;
-  $("measure").title = trackingOk ? "" : "Enabled while tracking is OK";
+  const measuring = Boolean(detector && detector.measuring);
+  const measure = $("measure");
+  measure.textContent = measuring ? "Stop measure" : "Measure";
+  measure.className = measuring ? "stop" : "primary";
+  measure.disabled = ui.pending ||
+    (!measuring && (phases["2"] !== "recording" || !(detector && detector.recording) || !trackingOk));
+  measure.title = measuring || trackingOk ? "" : "Enabled while tracking is OK";
+  $("windowS").disabled = measuring;
+  $("measureResult").innerHTML = measureText(detector);
   renderTracking(status.tracking);
   $("abort").disabled = !status.busy || ui.pending;
   for (const id of ["session", "useDetector"]) $(id).disabled = busy;

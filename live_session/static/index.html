@@ -51,8 +51,9 @@
           <span class="badge" id="phase2State">idle</span>
         </div>
         <p class="hint">Camera → input/camera/tracking. Runs stage <code>tracking</code>
-          (track_on_map + reconstruct_gamma) on the incoming data. Each <em>Measure</em> takes one
-          detector measurement → input/detector.</p>
+          (track_on_map + reconstruct_gamma) on the incoming data. <em>Measure</em> starts the detector
+          counting without a break: every window gives one measurement → input/detector, until
+          <em>Stop measure</em>.</p>
         <div class="options">
           <label><input id="useDetector" type="checkbox" checked> Gamma detector</label>
         </div>
