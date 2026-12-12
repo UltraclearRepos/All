@@ -8,7 +8,7 @@ CAMERA_DIR = Path(__file__).resolve().parents[1]
 # Must match the size of the frames in input/camera: "NewCamera_640_360_400focus" for 640x360,
 # "NewCamera_640_480_from_360_400focus" for 640x480 (the same calibration with cy + 60 px: the
 # 640x360 frame taken as the middle of the 640x480 one; not calibrated on 640x480 frames).
-CAMERA_CALIBRATION = "NewCamera_640_480_from_360_400focus"
+CAMERA_CALIBRATION = "NewCamera_640_360_400focus"
 CAMERA_MATRIX_PATH = CAMERA_DIR / "calibrations" / CAMERA_CALIBRATION / "camera_matrix.npy"
 DISTORTION_PATH = CAMERA_DIR / "calibrations" / CAMERA_CALIBRATION / "dist_coeffs.npy"
 # Selects T_camera_probe in geometry/coordinate_frames.py ("agh", "robin"): the camera axes
