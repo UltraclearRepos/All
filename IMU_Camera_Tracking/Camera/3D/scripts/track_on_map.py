@@ -123,7 +123,7 @@ def main():
     map_path = arguments.map_dir / "map" / "global_map.npz"
     global_map = load_frozen_map(map_path)
     tracker = create_tracker(global_map)
-    camera_to_probe = get_camera_to_probe_transform(config.CYLINDER_ORIENTATION)
+    camera_to_probe = get_camera_to_probe_transform(config.CYLINDER_ORIENTATION, config.CAMERA_ROTATION_IN_PROBE_DEG)
     print(f"Map: {map_path} ({len(global_map.positions)} landmarks, frame '{global_map.coordinate_frame}')")
 
     poses_dir = output_dir / "poses"

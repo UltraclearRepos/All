@@ -379,7 +379,7 @@ class Controller:
         session = session_path(name)
         session.mkdir(parents=True, exist_ok=True)
         self.session = session
-        self.online = OnlineSession(session)
+        self.online = OnlineSession(session, overlays=True)
         self.say(f"session {session}")
         return session
 

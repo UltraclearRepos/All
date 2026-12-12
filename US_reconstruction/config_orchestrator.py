@@ -7,9 +7,9 @@ ROOT = Path(__file__).resolve().parent
 
 # Segmentation (segment_frames.py)
 SEGMENTATION_MODEL_NAME = "unet"
-SEGMENTATION_CHECKPOINT = ROOT / "models" / "segmentation" / "best-epoch_001=035.ckpt"
+SEGMENTATION_CHECKPOINT = ROOT / "models" / "segmentation" / "online_session_9_best-epoch=173.ckpt"
 # Select either task or both. Output labels: thyroid=1, nodule=2 (nodule wins overlaps).
-SEGMENTATION_TASKS = ["thyroid"]
+SEGMENTATION_TASKS = ["thyroid", "nodule"]
 SEGMENTATION_DEVICE = None  # None = cuda when available
 # Test mode: a fixed mask instead of the model (the model is then not loaded).
 # Each corner is [x, y] as fractions of the frame, measured from the TOP-LEFT pixel:

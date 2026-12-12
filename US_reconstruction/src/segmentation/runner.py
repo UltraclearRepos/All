@@ -64,17 +64,23 @@ def predict_mask(frame, model, settings, device):
     tensor = tensor.repeat(1, settings["in_channels"], 1, 1)
 
     outputs = model(tensor)
-    # Fixed label order gives nodules priority, regardless of config list order.
-    for task_name, class_id in TASK_LABELS.items():
-        if task_name not in SEGMENTATION_TASKS:
-            continue
+    # The thyroid output is also needed for nodules: they are kept only inside the thyroid.
+    for task_name in {"thyroid", *SEGMENTATION_TASKS}:
         if task_name not in outputs:
             raise KeyError(
                 f"Model has no '{task_name}' output; available: {sorted(outputs)}"
             )
+
+    def foreground(task_name):
         prediction = outputs[task_name].argmax(dim=1)[0].cpu().numpy()
-        foreground = resize_mask(prediction, (height, width)) != 0
-        mask[foreground] = class_id
+        return resize_mask(prediction, (height, width)) != 0
+
+    thyroid = foreground("thyroid")
+    if "thyroid" in SEGMENTATION_TASKS:
+        mask[thyroid] = TASK_LABELS["thyroid"]
+    if "nodule" in SEGMENTATION_TASKS:
+        # A nodule pixel is accepted only where the thyroid was predicted; there it wins.
+        mask[foreground("nodule") & thyroid] = TASK_LABELS["nodule"]
     return mask
 
 

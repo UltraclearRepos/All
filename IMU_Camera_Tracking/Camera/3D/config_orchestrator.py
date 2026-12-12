@@ -5,11 +5,19 @@ from pathlib import Path
 CAMERA_DIR = Path(__file__).resolve().parents[1]
 
 # Camera
-CAMERA_CALIBRATION = "NewCamera_640_360_400focus"
+# Must match the size of the frames in input/camera: "NewCamera_640_360_400focus" for 640x360,
+# "NewCamera_640_480_from_360_400focus" for 640x480 (the same calibration with cy + 60 px: the
+# 640x360 frame taken as the middle of the 640x480 one; not calibrated on 640x480 frames).
+CAMERA_CALIBRATION = "NewCamera_640_480_from_360_400focus"
 CAMERA_MATRIX_PATH = CAMERA_DIR / "calibrations" / CAMERA_CALIBRATION / "camera_matrix.npy"
 DISTORTION_PATH = CAMERA_DIR / "calibrations" / CAMERA_CALIBRATION / "dist_coeffs.npy"
-# Selects T_camera_probe in geometry/coordinate_frames.py: "horizontal" or "vertical".
+# Selects T_camera_probe in geometry/coordinate_frames.py ("agh", "robin"): the camera axes
+# relative to the probe (multiples of 90 deg) and the offset of the probe bottom.
 CYLINDER_ORIENTATION = "agh"
+# Additional rotation of the camera relative to that mounting [deg], about the probe axes
+# x (along the array), y (into the tissue), z = x cross y, applied in the order x, y, z
+# (right-hand rule: positive = counter-clockwise looking from the axis tip). 0, 0, 0 = none.
+CAMERA_ROTATION_IN_PROBE_DEG = (0.0, 0.0, 0.0)
 
 # Skin region
 FEATURE_ROI_BOTTOM_FRACTION = 1.0

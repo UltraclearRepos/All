@@ -162,8 +162,8 @@ class CameraStream(FrameStream):
             raise RuntimeError(f"Camera {config.CAMERA_INDEX} could not be opened")
         if config.CAMERA_FOURCC:
             capture.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*config.CAMERA_FOURCC))
-        capture.set(cv2.CAP_PROP_FRAME_WIDTH, config.CAMERA_CAPTURE_WIDTH)
-        capture.set(cv2.CAP_PROP_FRAME_HEIGHT, config.CAMERA_CAPTURE_HEIGHT)
+        capture.set(cv2.CAP_PROP_FRAME_WIDTH, config.CAMERA_WIDTH)
+        capture.set(cv2.CAP_PROP_FRAME_HEIGHT, config.CAMERA_HEIGHT)
         capture.set(cv2.CAP_PROP_FPS, config.CAMERA_FPS)
         if config.CAMERA_FOCUS is not None:
             capture.set(cv2.CAP_PROP_AUTOFOCUS, 0)
@@ -173,30 +173,13 @@ class CameraStream(FrameStream):
             capture.release()
             raise RuntimeError("Camera gives no frames")
         height, width = frame.shape[:2]
-        if (width, height) != (config.CAMERA_CAPTURE_WIDTH, config.CAMERA_CAPTURE_HEIGHT):
+        if (width, height) != (config.CAMERA_WIDTH, config.CAMERA_HEIGHT):
             capture.release()
             raise RuntimeError(f"Camera gives {width}x{height}, expected "
-                               f"{config.CAMERA_CAPTURE_WIDTH}x{config.CAMERA_CAPTURE_HEIGHT}")
-        print(f"[camera] {width}x{height} -> {config.CAMERA_WIDTH}x{config.CAMERA_HEIGHT} "
+                               f"{config.CAMERA_WIDTH}x{config.CAMERA_HEIGHT}")
+        print(f"[camera] {width}x{height} "
               f"@ {capture.get(cv2.CAP_PROP_FPS):g} FPS")
         self.capture = capture
-
-    @staticmethod
-    def _fit(frame):
-        """Centre-crop to the calibration aspect ratio and scale to its size (browser crop-and-scale)."""
-        height, width = frame.shape[:2]
-        target_w, target_h = config.CAMERA_WIDTH, config.CAMERA_HEIGHT
-        if (width, height) == (target_w, target_h):
-            return frame
-        if width * target_h > height * target_w:
-            crop_w, crop_h = height * target_w // target_h, height
-        else:
-            crop_w, crop_h = width, width * target_h // target_w
-        x, y = (width - crop_w) // 2, (height - crop_h) // 2
-        frame = np.ascontiguousarray(frame[y:y + crop_h, x:x + crop_w])
-        if (crop_w, crop_h) != (target_w, target_h):
-            frame = cv2.resize(frame, (target_w, target_h), interpolation=cv2.INTER_AREA)
-        return frame
 
     def _close(self):
         time.sleep(0.2)  # let the capture loop leave read()
@@ -218,7 +201,7 @@ class CameraStream(FrameStream):
             if timestamp < next_due - tolerance:
                 continue
             next_due = next_due + period if timestamp - next_due < period else timestamp + period
-            self._publish(self._fit(frame), timestamp)
+            self._publish(frame, timestamp)
 
 
 class USGStream(FrameStream):

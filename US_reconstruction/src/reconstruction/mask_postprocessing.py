@@ -81,7 +81,8 @@ def postprocess_segmentation_labels(
 
     Thyroid uses closing, largest-component selection, smoothing and another
     largest-component selection. Nodules use only per-component smoothing.
-    Nodules take priority where output masks overlap. Input is not mutated.
+    Nodules take priority where output masks overlap. Afterwards nodule voxels
+    outside the processed thyroid (holes filled) are removed. Input is not mutated.
     """
     labels = np.asarray(labels)
     spacing = np.asarray(spacing_zyx, dtype=float)
@@ -113,16 +114,19 @@ def postprocess_segmentation_labels(
     print(f"[MASK POSTPROCESS] device=cuda:{device_id}", flush=True)
     closing_footprint = cp.asarray(closing_footprint)
     report = []
+    thyroid_area = None
     # Reserve nodules first, then write thyroid only outside those voxels.
     for class_id in sorted(class_ids, reverse=True):
         sigma_mm = nodule_smoothing_sigma_mm if class_id == 2 else smoothing_sigma_mm
         sigma_voxels = sigma_mm / spacing
         padding = closing_padding if class_id == 1 else np.zeros(3, dtype=int)
         crop_margin = padding + np.ceil(4 * sigma_voxels).astype(int) + 1
-        mask = labels == class_id
+        # The thyroid is processed together with its nodules (in 2D they lie on the thyroid),
+        # so they do not split it; the nodule voxels are taken out of it again below.
+        mask = np.isin(labels, (1, 2)) if class_id == 1 else labels == class_id
         region = mask_bounds(mask, crop_margin)
+        original_voxels = int((labels[region] == class_id).sum())
         mask = mask[region].copy()
-        original_voxels = int(mask.sum())
         mask = cp.asarray(mask)
 
         if class_id == 2:
@@ -144,6 +148,8 @@ def postprocess_segmentation_labels(
             mask, fallback = smooth_mask(mask, sigma_voxels, smoothing_threshold)
             fallback_count = int(fallback)
             mask, _ = largest_component(mask)
+            # Thyroid area after the operations, with its holes (nodules inside it) filled.
+            thyroid_area = (region, cp.asnumpy(ndi.binary_fill_holes(mask), blocking=True))
             mask &= cp.asarray(processed_labels[region] != 2)
 
         components_after = int(ndi.label(mask, structure=CONNECTIVITY)[1])
@@ -163,5 +169,19 @@ def postprocess_segmentation_labels(
             "voxels_after": int(mask.sum()),
             "components_after": components_after,
         })
+
+    # Nodules are kept only inside the thyroid area (none without a thyroid).
+    if 2 in class_ids:
+        inside = np.zeros(labels.shape, dtype=bool)
+        if thyroid_area is not None:
+            inside[thyroid_area[0]] = thyroid_area[1]
+        nodules = processed_labels == 2
+        outside = nodules & ~inside
+        processed_labels[outside] = 0
+        nodules &= inside
+        item = next(item for item in report if item["class_id"] == 2)
+        item["voxels_outside_thyroid_removed"] = int(outside.sum())
+        item["voxels_after"] = int(nodules.sum())
+        item["components_after"] = int(ndi.label(cp.asarray(nodules), structure=CONNECTIVITY)[1])
 
     return processed_labels, sorted(report, key=lambda item: item["class_id"])

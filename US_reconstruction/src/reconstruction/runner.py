@@ -100,12 +100,18 @@ def reconstruct_segmentation_file(input_h5, output_npz, voxel=VOXEL_SIZE):
             classes=class_report,
         )
         for item in class_report:
+            if item["class_id"] == 1:
+                # Final count: the largest component with the nodules cut out of it.
+                steps = (f"{item['components_after_closing']} after closing -> 1 largest kept -> "
+                         f"{item['components_after']} final (nodules cut out)")
+            else:  # nodules: no closing, no component selection
+                steps = f"{item['components_after']} final"
             print(
                 f"[MASK POSTPROCESS] class={item['class_id']}: "
-                f"components {item['components_before']} -> "
-                f"{item['components_after_closing']} after closing -> "
-                f"{item['components_after']} final; "
+                f"components {item['components_before']} -> {steps}; "
                 f"voxels {item['voxels_before']} -> {item['voxels_after']}"
+                + (f"; {item['voxels_outside_thyroid_removed']} voxels outside the thyroid removed"
+                   if "voxels_outside_thyroid_removed" in item else "")
             )
     save_reconstruction_npz(
         output_npz,
