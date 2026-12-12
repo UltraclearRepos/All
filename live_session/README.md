@@ -42,9 +42,9 @@ While measuring, every window takes the recorded measurement closest in time.
   each measurement the page warns when gamma will skip it: no valid pose within `MAX_POSE_GAP_S`
   (read from reconstruct_gamma.py) of the middle of the window. Phase 1 needs no waiting:
   mapping and segmentation take every frame, a slow start only delays them.
-- Devices: `live_config.py` (camera index/size/FPS/focus, USG DLL, detector port, default window).
+- Devices: `live_config.py` (camera name/size/FPS/focus, USG DLL, detector port, default window).
 - Libraries: FastAPI + uvicorn (server), pyserial (detector), psutil (stopping stage processes),
-  vtk (surface decimation + PLY), three.js from the jsDelivr CDN (the page needs internet access
+  vtk (surface decimation + PLY), cv2_enumerate_cameras (camera by name), three.js from the jsDelivr CDN (the page needs internet access
   for it). Python packages: `requirements.txt`.
 - `reconstruct` runs with `--no-viewer`: no napari window, the page shows the result.
 

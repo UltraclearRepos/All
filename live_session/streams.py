@@ -24,6 +24,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+from cv2_enumerate_cameras import enumerate_cameras
 
 import live_config as config
 from orchestrator_link import FINISHED_MARKER, FrameWriter, crop_us_sides, DETECTOR_COUNT
@@ -154,12 +155,24 @@ class FrameStream:
 
 class CameraStream(FrameStream):
     name = "camera"
-    BACKENDS = {"dshow": cv2.CAP_DSHOW, "msmf": cv2.CAP_MSMF, "any": cv2.CAP_ANY}
+    BACKENDS = {"dshow": cv2.CAP_DSHOW, "msmf": cv2.CAP_MSMF}
+
+    @staticmethod
+    def _find_index(name, backend):
+        """Index of the only connected camera with this name (indices change when cameras are plugged in)."""
+        cameras = enumerate_cameras(backend)
+        indices = [camera.index for camera in cameras if camera.name.lower() == name.lower()]
+        if len(indices) != 1:
+            problem = "not found" if not indices else f"found {len(indices)} times"
+            available = ", ".join(f"'{camera.name}'" for camera in cameras) or "none"
+            raise RuntimeError(f"Camera '{name}' {problem}; available cameras: {available}")
+        return indices[0]
 
     def _open(self):
-        capture = cv2.VideoCapture(config.CAMERA_INDEX, self.BACKENDS[config.CAMERA_BACKEND])
+        backend = self.BACKENDS[config.CAMERA_BACKEND]
+        capture = cv2.VideoCapture(self._find_index(config.CAMERA_NAME, backend), backend)
         if not capture.isOpened():
-            raise RuntimeError(f"Camera {config.CAMERA_INDEX} could not be opened")
+            raise RuntimeError(f"Camera '{config.CAMERA_NAME}' could not be opened")
         if config.CAMERA_FOURCC:
             capture.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*config.CAMERA_FOURCC))
         capture.set(cv2.CAP_PROP_FRAME_WIDTH, config.CAMERA_WIDTH)
@@ -177,7 +190,7 @@ class CameraStream(FrameStream):
             capture.release()
             raise RuntimeError(f"Camera gives {width}x{height}, expected "
                                f"{config.CAMERA_WIDTH}x{config.CAMERA_HEIGHT}")
-        print(f"[camera] {width}x{height} "
+        print(f"[camera] {config.CAMERA_NAME}: {width}x{height} "
               f"@ {capture.get(cv2.CAP_PROP_FPS):g} FPS")
         self.capture = capture
 

@@ -4,8 +4,8 @@
 # IMU_Camera_Tracking/Camera/3D/config_orchestrator.py; recorded at 15 FPS as in uclr_acquisition.
 # Frames are used as the camera gives them (no cropping or scaling); connecting fails when the
 # camera does not have this mode.
-CAMERA_INDEX = 0
-CAMERA_BACKEND = "dshow"   # "dshow", "msmf" or "any"
+CAMERA_NAME = "USB camera"  # as in Device Manager; a wrong name lists the available cameras
+CAMERA_BACKEND = "dshow"   # "dshow" or "msmf"
 CAMERA_WIDTH = 640
 CAMERA_HEIGHT = 480
 CAMERA_FPS = 15

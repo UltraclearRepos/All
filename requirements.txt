@@ -26,4 +26,5 @@ cupy-cuda12x[ctk]>=14.0,<15.0
 fastapi==0.162.5
 uvicorn[standard]==0.54.0
 pyserial==3.5
+cv2_enumerate_cameras==1.4.0
 psutil
