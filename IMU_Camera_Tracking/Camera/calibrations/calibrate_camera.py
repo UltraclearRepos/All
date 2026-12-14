@@ -8,23 +8,22 @@ import numpy as np
 # Configuration
 # -----------------------------------------------------------------------------
 
-VIDEO_PATH = (
-    Path(__file__).resolve().parent
-    / "640_360_325focus_2026-10-28_16.07.31_cam1.webm"
-)
-OUTPUT_DIR = Path(__file__).resolve().parent / "NewCamera_640_360_325focus"
+# Chessboard images (png/jpg) of one size, e.g. copied from input/camera/mapping/frames of a live session.
+FRAMES_DIR = Path(__file__).resolve().parent / "calib_frames"
+# Set as CAMERA_CALIBRATION in ../3D/config_orchestrator.py. An existing calibration is overwritten.
+OUTPUT_DIR = Path(__file__).resolve().parent / "NewCamera_640_480_450focus"
 
 SQUARES_X = 10
 SQUARES_Y = 7
 SQUARE_LENGTH_MM = 20.0
 
-FRAME_STEP = 4
+FRAME_STEP = 1  # Use every Nth image of FRAMES_DIR.
 ALLOW_PARTIAL_CHESSBOARD = True
 MINIMUM_INNER_CORNERS = (5, 4)  # Minimum rectangular fragment, not board dimensions.
 MINIMUM_PARTIAL_CELL_CONTRAST = 20.0  # Grayscale levels, 0-255.
 MAXIMUM_PARTIAL_CELL_SPREAD_RATIO = 0.5
 OUTLIER_ERROR_MULTIPLIER = 2.0
-SHOW_DETECTIONS = True
+SHOW_DETECTIONS = False
 DETECTION_PREVIEW_DELAY_MS = 1
 
 INNER_CORNERS = (SQUARES_X - 1, SQUARES_Y - 1)
@@ -182,45 +181,47 @@ def show_detection(frame, found, corners, pattern_size):
     cv2.waitKey(DETECTION_PREVIEW_DELAY_MS)
 
 
-def collect_calibration_views(video_path):
-    capture = cv2.VideoCapture(str(video_path))
-    if not capture.isOpened():
-        raise RuntimeError(f"Cannot open calibration video: {video_path}")
-
-    image_size = (
-        round(capture.get(cv2.CAP_PROP_FRAME_WIDTH)),
-        round(capture.get(cv2.CAP_PROP_FRAME_HEIGHT)),
+def collect_calibration_views(frames_dir):
+    frame_paths = sorted(
+        path for path in frames_dir.glob("*")
+        if path.suffix.lower() in (".png", ".jpg", ".jpeg")
     )
+    if not frame_paths:
+        raise RuntimeError(f"No png/jpg images in {frames_dir}")
+
+    image_size = None
     object_points = []
     image_points = []
-    frame_index = 0
-    sampled_frames = 0
+    sampled_paths = frame_paths[::FRAME_STEP]
     full_view_count = 0
     partial_view_count = 0
 
-    while True:
-        success, frame = capture.read()
-        if not success:
-            break
+    for path in sampled_paths:
+        frame = cv2.imread(str(path))
+        if frame is None:
+            raise RuntimeError(f"Cannot read image: {path}")
+        frame_size = (frame.shape[1], frame.shape[0])
+        if image_size is None:
+            image_size = frame_size
+        elif frame_size != image_size:
+            raise RuntimeError(
+                f"{path.name} is {frame_size[0]} x {frame_size[1]}, "
+                f"the images before it are {image_size[0]} x {image_size[1]}"
+            )
 
-        if frame_index % FRAME_STEP == 0:
-            sampled_frames += 1
-            found, corners, pattern_size = detect_chessboard(frame)
+        found, corners, pattern_size = detect_chessboard(frame)
 
-            if SHOW_DETECTIONS:
-                show_detection(frame, found, corners, pattern_size)
+        if SHOW_DETECTIONS:
+            show_detection(frame, found, corners, pattern_size)
 
-            if found:
-                object_points.append(create_object_points(pattern_size))
-                image_points.append(corners.astype(np.float32))
-                if len(corners) == np.prod(INNER_CORNERS):
-                    full_view_count += 1
-                else:
-                    partial_view_count += 1
+        if found:
+            object_points.append(create_object_points(pattern_size))
+            image_points.append(corners.astype(np.float32))
+            if len(corners) == np.prod(INNER_CORNERS):
+                full_view_count += 1
+            else:
+                partial_view_count += 1
 
-        frame_index += 1
-
-    capture.release()
     if SHOW_DETECTIONS:
         cv2.destroyAllWindows()
     print(f"Detected chessboard views: {full_view_count} full, {partial_view_count} partial")
@@ -229,8 +230,8 @@ def collect_calibration_views(video_path):
         object_points,
         image_points,
         image_size,
-        frame_index,
-        sampled_frames,
+        len(frame_paths),
+        len(sampled_paths),
     )
 
 
@@ -290,7 +291,7 @@ def main():
         image_size,
         frame_count,
         sampled_frames,
-    ) = collect_calibration_views(VIDEO_PATH)
+    ) = collect_calibration_views(FRAMES_DIR)
 
     if len(object_points) < 10:
         raise RuntimeError(
@@ -331,8 +332,8 @@ def main():
     np.save(OUTPUT_DIR / "camera_matrix.npy", camera_matrix)
     np.save(OUTPUT_DIR / "dist_coeffs.npy", distortion)
 
-    print(f"Video frames: {frame_count}")
-    print(f"Sampled frames: {sampled_frames}")
+    print(f"Images: {frame_count}")
+    print(f"Used images: {sampled_frames}")
     print(f"Image size: {image_size[0]} x {image_size[1]}")
     print(
         f"Accepted chessboard views: "
