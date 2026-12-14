@@ -24,7 +24,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import uvicorn
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Form, File, UploadFile
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -60,6 +60,13 @@ class Phase2Request(SessionRequest):
 
 
 class MeasureRequest(BaseModel):
+    window_s: float
+
+
+class DetectorIngest(BaseModel):
+    session: str
+    timestamp: float
+    counts: list[int]
     window_s: float
 
 
@@ -112,7 +119,75 @@ async def preview(name: str):
     return StreamingResponse(frames(), media_type="multipart/x-mixed-replace; boundary=frame")
 
 
-@app.post("/api/connect")
+# ------------------------------------------------------------------ remote ingestion
+@app.post("/api/ingest/frame")
+async def ingest_frame(
+    session: str = Form(...),
+    stream_type: str = Form(...),
+    index: int = Form(...),
+    timestamp: float = Form(...),
+    frame: UploadFile = File(...)
+):
+    frame_bytes = await frame.read()
+    controller.ingest_frame(session, stream_type, index, timestamp, frame_bytes)
+    return {"ok": True}
+
+
+@app.post("/api/ingest/detector")
+def ingest_detector(data: DetectorIngest):
+    controller.ingest_detector(data.session, data.timestamp, data.counts, data.window_s)
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ cloud orchestration
+# These endpoints are called by the edge client to start processing on the cloud server
+@app.post("/api/cloud/phase1/start")
+def cloud_start_phase1(request: SessionRequest):
+    """Start cloud side of phase 1: prepare folder and start mapping/segmenting orchestrator."""
+    with controller.lock:
+        session = controller._set_session(request.session)
+        controller._start_job(["mapping"])
+        controller.phases.update({"1": "recording", "2": "idle"})
+        controller.say(f"Cloud Phase 1 started: receiving mapping/us frames")
+    return {"ok": True}
+
+
+@app.post("/api/cloud/phase1/stop")
+def cloud_stop_phase1():
+    """Stop receiving phase 1 data and finish processing."""
+    with controller.lock:
+        controller.phases["1"] = "processing"
+        controller.say("Cloud Phase 1: data finished, running attach_poses + reconstruct")
+        controller._finish_in_background("1", [["attach_poses", "reconstruct"]])
+    return {"ok": True}
+
+
+@app.post("/api/cloud/phase2/start")
+def cloud_start_phase2(request: Phase2Request):
+    """Start cloud side of phase 2: prepare tracking/gamma orchestrator."""
+    with controller.lock:
+        controller._set_session(request.session)
+        controller.scene.mark_phase_start()
+        controller._start_job(["tracking"])
+        controller.phases["2"] = "recording"
+        controller.say(f"Cloud Phase 2 started: receiving tracking/detector data")
+    return {"ok": True}
+
+
+@app.post("/api/cloud/phase2/stop")
+def cloud_stop_phase2():
+    """Stop receiving phase 2 data."""
+    with controller.lock:
+        from orchestrator_link import FINISHED_MARKER
+        (controller.session / "input/detector" / FINISHED_MARKER).touch()
+        (controller.session / "input/camera/tracking" / FINISHED_MARKER).touch()
+        controller.phases["2"] = "processing"
+        controller.say("Cloud Phase 2: data finished")
+        controller._finish_in_background("2", [])
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ local actions
 def connect():
     return run_action(controller.connect)
 

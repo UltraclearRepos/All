@@ -409,6 +409,40 @@ class Controller:
             self.say(f"phase {phase}: {self.phases[phase]}")
         threading.Thread(target=run, daemon=True).start()
 
+    # ---------------------------------------------------------------- remote ingestion
+    def ingest_frame(self, session_name, stream_type, index, timestamp, frame_bytes):
+        """Save a frame received from an edge client into the session's input folder."""
+        session = session_path(session_name)
+        if stream_type == "mapping":
+            output_dir = session / CAMERA_MAPPING_DIR
+        elif stream_type == "tracking":
+            output_dir = session / CAMERA_TRACKING_DIR
+        elif stream_type == "us":
+            output_dir = session / US_FRAMES_DIR
+        else:
+            raise ValueError(f"Unknown stream type: {stream_type}")
+
+        # Use FrameWriter-like logic to save frame and timestamp
+        frames_dir = output_dir / "frames"
+        timestamps_dir = output_dir / "timestamps"
+        frames_dir.mkdir(parents=True, exist_ok=True)
+        timestamps_dir.mkdir(parents=True, exist_ok=True)
+
+        frame_path = frames_dir / f"{int(index):06d}.png"
+        frame_path.write_bytes(frame_bytes)
+
+        timestamp_path = timestamps_dir / f"{int(index):06d}.csv"
+        timestamp_path.write_text(f"{float(timestamp):.6f}\n", encoding="utf-8")
+
+    def ingest_detector(self, session_name, timestamp, counts, window_s):
+        """Save a detector measurement received from an edge client."""
+        session = session_path(session_name)
+        detector_dir = session / DETECTOR_DIR
+        detector_dir.mkdir(parents=True, exist_ok=True)
+        
+        from streams import write_measurement
+        write_measurement(detector_dir, float(timestamp), counts, float(window_s))
+
     # ---------------------------------------------------------------- actions
     def connect(self):
         """Open the camera and the US for the preview (the phases also connect what they need)."""
