@@ -87,7 +87,9 @@ def save_mapping_poses(global_map, path):
     map_to_probe = probe_poses_from_camera(
         global_map.mapping_camera_positions,
         global_map.mapping_camera_rotations,
-        get_camera_to_probe_transform(config.CYLINDER_ORIENTATION, config.CAMERA_ROTATION_IN_PROBE_DEG),
+        get_camera_to_probe_transform(
+            config.PROBE_AXES_IN_CAMERA, config.CAMERA_ROTATION_IN_PROBE_DEG, config.CAMERA_POSITION_IN_PROBE_MM
+        ),
     )
     save_pose_plot(
         path.with_suffix(".png"),

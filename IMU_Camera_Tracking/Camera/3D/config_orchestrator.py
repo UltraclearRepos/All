@@ -11,13 +11,25 @@ CAMERA_DIR = Path(__file__).resolve().parents[1]
 CAMERA_CALIBRATION = "NewCamera_640_360_400focus"
 CAMERA_MATRIX_PATH = CAMERA_DIR / "calibrations" / CAMERA_CALIBRATION / "camera_matrix.npy"
 DISTORTION_PATH = CAMERA_DIR / "calibrations" / CAMERA_CALIBRATION / "dist_coeffs.npy"
-# Selects T_camera_probe in geometry/coordinate_frames.py ("agh", "robin"): the camera axes
-# relative to the probe (multiples of 90 deg) and the offset of the probe bottom.
-CYLINDER_ORIENTATION = "agh"
+# Camera mount on the US probe -> T_camera_probe (geometry/coordinate_frames.py). Set it for the
+# holder in use: a wrong mount moves the US and gamma results relative to the map.
+# Probe axes: x along the transducer array, y into the tissue, z = x cross y.
+# Camera axes (OpenCV): x right in the image, y down in the image, z along the optical axis.
+# Probe x, y, z (columns) in camera axes, camera mounted without extra tilt. Now: camera x =
+# probe x, camera looking along probe y (into the tissue), camera y = -probe z.
+PROBE_AXES_IN_CAMERA = (
+    (1.0, 0.0, 0.0),
+    (0.0, 0.0, -1.0),
+    (0.0, 1.0, 0.0),
+)
 # Additional rotation of the camera relative to that mounting [deg], about the probe axes
-# x (along the array), y (into the tissue), z = x cross y, applied in the order x, y, z
-# (right-hand rule: positive = counter-clockwise looking from the axis tip). 0, 0, 0 = none.
+# x, y, z, applied in the order x, y, z (right-hand rule: positive = counter-clockwise looking
+# from the axis tip). 0, 0, 0 = none.
 CAMERA_ROTATION_IN_PROBE_DEG = (0.0, 0.0, 0.0)
+# Camera (lens centre) relative to the bottom of the probe (middle of the array, on the skin),
+# in probe axes [mm]: x along the array, y into the tissue (above the skin = negative), z.
+# Measured on the holder; independent of CAMERA_ROTATION_IN_PROBE_DEG.
+CAMERA_POSITION_IN_PROBE_MM = (0.0, -12.0, -7.0)
 
 # Skin region
 FEATURE_ROI_BOTTOM_FRACTION = 1.0
