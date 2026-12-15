@@ -10,7 +10,7 @@ import numpy as np
 
 # Chessboard images (png/jpg) of one size, e.g. copied from input/camera/mapping/frames of a live session.
 FRAMES_DIR = Path(__file__).resolve().parent / "calib_frames"
-# Set as CAMERA_CALIBRATION in ../3D/config_orchestrator.py. An existing calibration is overwritten.
+# Set as CAMERA_CALIBRATION in All/settings.py. An existing calibration is overwritten.
 OUTPUT_DIR = Path(__file__).resolve().parent / "NewCamera_640_480_450focus"
 
 SQUARES_X = 10

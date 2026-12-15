@@ -1,35 +1,20 @@
-"""Settings used only by scripts run by the orchestrator (scripts/build_map.py, scripts/track_on_map.py)."""
+"""Settings used only by scripts run by the orchestrator (scripts/build_map.py, scripts/track_on_map.py).
+Calibration, camera mount and ArUco size come from All/settings.py."""
 
+import sys
 from pathlib import Path
 
 CAMERA_DIR = Path(__file__).resolve().parents[1]
+sys.path.append(str(CAMERA_DIR.parents[1]))  # All/settings.py: the settings changed between sessions
+import settings  # noqa: E402
 
-# Camera
-# Must match the size of the frames in input/camera: "NewCamera_640_360_400focus" for 640x360,
-# "NewCamera_640_480_from_360_400focus" for 640x480 (the same calibration with cy + 60 px: the
-# 640x360 frame taken as the middle of the 640x480 one; not calibrated on 640x480 frames).
-CAMERA_CALIBRATION = "NewCamera_640_360_400focus"
+# Camera: calibration and mount on the probe (geometry/coordinate_frames.py)
+CAMERA_CALIBRATION = settings.CAMERA_CALIBRATION
 CAMERA_MATRIX_PATH = CAMERA_DIR / "calibrations" / CAMERA_CALIBRATION / "camera_matrix.npy"
 DISTORTION_PATH = CAMERA_DIR / "calibrations" / CAMERA_CALIBRATION / "dist_coeffs.npy"
-# Camera mount on the US probe -> T_camera_probe (geometry/coordinate_frames.py). Set it for the
-# holder in use: a wrong mount moves the US and gamma results relative to the map.
-# Probe axes: x along the transducer array, y into the tissue, z = x cross y.
-# Camera axes (OpenCV): x right in the image, y down in the image, z along the optical axis.
-# Probe x, y, z (columns) in camera axes, camera mounted without extra tilt. Now: camera x =
-# probe x, camera looking along probe y (into the tissue), camera y = -probe z.
-PROBE_AXES_IN_CAMERA = (
-    (1.0, 0.0, 0.0),
-    (0.0, 0.0, -1.0),
-    (0.0, 1.0, 0.0),
-)
-# Additional rotation of the camera relative to that mounting [deg], about the probe axes
-# x, y, z, applied in the order x, y, z (right-hand rule: positive = counter-clockwise looking
-# from the axis tip). 0, 0, 0 = none.
-CAMERA_ROTATION_IN_PROBE_DEG = (0.0, 0.0, 0.0)
-# Camera (lens centre) relative to the bottom of the probe (middle of the array, on the skin),
-# in probe axes [mm]: x along the array, y into the tissue (above the skin = negative), z.
-# Measured on the holder; independent of CAMERA_ROTATION_IN_PROBE_DEG.
-CAMERA_POSITION_IN_PROBE_MM = (0.0, -12.0, -7.0)
+PROBE_AXES_IN_CAMERA = settings.PROBE_AXES_IN_CAMERA
+CAMERA_ROTATION_IN_PROBE_DEG = settings.CAMERA_ROTATION_IN_PROBE_DEG
+CAMERA_POSITION_IN_PROBE_MM = settings.CAMERA_POSITION_IN_PROBE_MM
 
 # Skin region
 FEATURE_ROI_BOTTOM_FRACTION = 1.0
@@ -44,7 +29,7 @@ SEED_CORNERS_FRACTION = {
 }
 
 # ArUco marker (map scale)
-ARUCO_SIZE_MM = 10.0
+ARUCO_SIZE_MM = settings.ARUCO_SIZE_MM
 MASK_ARUCO_FEATURES = True  # Prevent the removable marker becoming a landmark.
 ARUCO_MASK_MARGIN_MM = 3.0
 

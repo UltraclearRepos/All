@@ -13,7 +13,9 @@ For every measurement, in time order:
   1. the tracked pose closest to the middle of the measurement window; no valid pose within
      MAX_POSE_GAP_S -> the measurement is skipped (the estimator is not run),
   2. Robin's MAP estimator (estimator.py): one point source (x, y, z, A) in the detector frame
-     (config.json + calibration; z = distance in front of the diode plane),
+     (config.json + calibration; z = distance in front of the diode plane), every window on its
+     own as Robin's Start_Gamma_Test.bat (gamma_test.py --no-tracking); the covariance is
+     inflated as gamma_test.py shows it (SIGMA_INFLATE),
   3. source to the map: p_map = T_map_probe @ T_PROBE_HOLDER @ p_detector.
 
 --watch: measurements and poses are still being recorded (track_on_map.py --watch tracks the
@@ -37,25 +39,21 @@ import numpy as np
 
 ROBIN_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROBIN_DIR))
+sys.path.append(str(ROBIN_DIR.parent))  # All/settings.py: the settings changed between sessions
+import settings  # noqa: E402
 
 from estimator import MAPEstimator  # noqa: E402
 from laden import load_cal, load_geometry  # noqa: E402
 from source_plot import SourcePlotter  # noqa: E402
 
 # ---------------------------------------------------------------- settings
+# Calibration, nominal activity and detector mount come from All/settings.py.
 DETECTOR_CONFIG_PATH = ROBIN_DIR / "config.json"
-CALIBRATION_PATH = ROBIN_DIR / "cal" / "cal_32mm_20261119.json"
+CALIBRATION_PATH = ROBIN_DIR / "cal" / settings.GAMMA_CALIBRATION
 
-# Detector frame (config.json, Robin's drawing) expressed in the probe frame of the tracking [mm]:
-# p_probe = T_PROBE_HOLDER @ p_detector. Bottom of the US probe = (50, 24, 10) in the detector
-# frame; probe x (along the array) = detector x, probe y (into tissue) = detector z,
-# probe z = probe x cross probe y = -detector y.
-T_PROBE_HOLDER = np.array([
-    [1.0,  0.0, 0.0, -50.0],
-    [0.0,  0.0, 1.0, -10.0],
-    [0.0, -1.0, 0.0,  24.0],
-    [0.0,  0.0, 0.0,   1.0],
-])
+# Detector frame (config.json) expressed in the probe frame of the tracking [mm]:
+# p_probe = T_PROBE_HOLDER @ p_detector.
+T_PROBE_HOLDER = np.array(settings.DETECTOR_IN_PROBE, dtype=float)
 
 # Pose time inside the measurement window: 0 = start, 0.5 = middle, 1 = end (file name).
 POSE_TIME_IN_WINDOW = 0.5
@@ -64,11 +62,15 @@ MAX_POSE_GAP_S = 1.0  # also read by live_session (its pose check after a measur
 
 # Estimator settings (as in Robin's Start_Gamma_Test.bat / gamma_test.py defaults).
 LIKELIHOOD = "poisson"
-ACTIVITY_PRIOR = (30000.0, 0.5)    # (nominal activity [Bq], sigma of ln A); None = off
+# (nominal activity [Bq], sigma of ln A); None = off
+ACTIVITY_PRIOR = None if settings.GAMMA_ACTIVITY_BQ is None else (float(settings.GAMMA_ACTIVITY_BQ), 0.5)
 Z_PRIOR = (40.0, 0.5)              # (z0 [mm], sigma of ln z); None = off
 XY_PRIOR = (38.5, 21.8, 30.0)      # (centre x, centre y, sigma) [mm] working-volume prior; None = off
 MAX_DIODE_DISPERSION = 10.0        # diodes with calibration phi above this are not used
 ESTIMATOR_STARTS = 2
+# Factor on the Laplace standard deviation, as gamma_test.py (--inflate); None = "inflate" of the
+# calibration file (gamma_test.py default 2.0 when it has none).
+SIGMA_INFLATE = None
 
 SAVE_PLOTS = True  # plots/<timestamp>.png after every measurement
 
@@ -180,15 +182,18 @@ def create_estimator():
         likelihood=LIKELIHOOD, prior_A=ACTIVITY_PRIOR, prior_z=Z_PRIOR, prior_xy=XY_PRIOR,
         use=used_diodes, nstarts=ESTIMATOR_STARTS,
     )
-    return estimator, used_diodes
+    inflate = SIGMA_INFLATE
+    if inflate is None:
+        inflate = float(json.loads(CALIBRATION_PATH.read_text(encoding="utf-8")).get("inflate", 2.0))
+    return estimator, used_diodes, inflate
 
 
-def estimate_source(estimator, counts, window_s):
+def estimate_source(estimator, counts, window_s, inflate):
     """One measurement -> (position (3,) [mm], covariance (3,3) [mm^2], activity [Bq],
-    expected counts (6,)) in the detector frame."""
+    expected counts (6,)) in the detector frame; the covariance is inflated by inflate^2."""
     estimator.dt = window_s
     theta, _ = estimator.estimate(counts)
-    covariance = np.linalg.inv(estimator.hessian(theta, counts))[:3, :3]
+    covariance = np.linalg.inv(estimator.hessian(theta, counts))[:3, :3] * inflate ** 2
     return theta[:3], covariance, float(np.exp(theta[3])), estimator.lam(theta)
 
 
@@ -220,8 +225,9 @@ def main():
 
     poses = TrackedPoses(arguments.poses_dir, arguments.watch)
 
-    estimator, used_diodes = create_estimator()
-    print(f"Estimator: diodes {[f'D{i + 1}' for i in used_diodes]}, calibration {CALIBRATION_PATH.name}")
+    estimator, used_diodes, inflate = create_estimator()
+    print(f"Estimator: diodes {[f'D{i + 1}' for i in used_diodes]}, calibration {CALIBRATION_PATH.name}, "
+          f"sigma x {inflate:g}")
     plotter = SourcePlotter(arguments.surfaces_dir) if SAVE_PLOTS else None
     if plotter is not None and not plotter.surfaces:
         print(f"No US surfaces in {arguments.surfaces_dir}: plots show the sources only")
@@ -265,7 +271,7 @@ def main():
 
         # 2. Robin's estimator: source in the detector frame.
         position_detector, covariance_detector, activity_bq, expected_counts = estimate_source(
-            estimator, counts, window_s
+            estimator, counts, window_s, inflate
         )
         # 3. Source in the map frame.
         position_map, covariance_map = detector_to_map(position_detector, covariance_detector, T_map_probe)

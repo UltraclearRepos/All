@@ -10,7 +10,7 @@ IMU_Camera_Tracking/Camera/calibrations/NewCamera_640_360_325focus
 IMU_Camera_Tracking/Camera/calibrations/640_360_325focus_2026-10-28_16.07.31_cam1.webm
 IMU_Camera_Tracking/Camera/calibrations/640_360_400focus_2026-10-28_15.54.34_cam1.webm
 IMU_Camera_Tracking/Camera/calibrations/calib_frames
-US_reconstruction/models
+US_reconstruction/models/segmentation/*
 .venv
 gamma_reconstruction_Robin/__pycache__
 gamma_reconstruction_Robin/scripts/__pycache__
