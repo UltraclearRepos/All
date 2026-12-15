@@ -1,11 +1,6 @@
-version: '3.8'
-
 services:
   cloud-server:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    image: ultraclear-cloud-server:latest
+    build: .
     container_name: ultraclear_cloud
     ports:
       - "5050:5050"
