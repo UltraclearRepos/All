@@ -29,3 +29,4 @@ pyserial==3.5
 cv2_enumerate_cameras==1.4.0
 psutil
 requests
+python-multipart
