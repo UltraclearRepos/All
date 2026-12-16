@@ -3,17 +3,17 @@
 A short checklist. Details are in [README.md](README.md); all settings named here are in
 [`settings.py`](settings.py).
 
-## 1. Camera focus and exposure
+## 1. Camera focus
 
-1. Mount the camera on the probe holder and connect it.
+1. Mount the camera on the probe holder, connect it and turn on the LEDs.
 2. Open the camera in OBS (*Video Capture Device* → *Configure Video*): turn off auto exposure
-   and auto focus, set **exposure −5** (or enough light to see the image well).
-3. Put the probe on the skin and change the **focus** until the skin is sharp. Note the value.
-4. Close OBS (only one program can use the camera).
+   and auto focus, set **exposure −7** (as in the sessions).
+3. Put the probe on the phantom and change the **focus** until the phantom is sharp. Note the value.
 
 ## 2. Camera calibration
 
-1. Take the camera off the holder.
+1. Take the camera off the holder, turn off the leds. In OBS set **exposure −5** (enough light to see the
+   chessboard well), leave the focus as it was and close OBS (only one program can use the camera).
 2. In `settings.py` set `CAMERA_FOCUS` to the noted value and `CAMERA_WIDTH` × `CAMERA_HEIGHT`
    to 640 × 480. The live app sets this focus when it opens the camera.
 3. Record the chessboard (`IMU_Camera_Tracking/Camera/calibrations/chessboard.png`, printed at
@@ -34,7 +34,7 @@ A short checklist. Details are in [README.md](README.md); all settings named her
 ## 3. Camera exposure for the sessions
 
 1. Mount the camera back on the holder.
-2. In OBS set **exposure −7** and leave the focus as it was. Close OBS.
+2. In OBS set **exposure −7** again and leave the focus as it was. Close OBS.
 
 ## 4. Ultrasound probe
 
