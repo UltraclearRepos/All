@@ -1,5 +1,7 @@
 import pycolmap
 
+from mapping.feature_matching import DEVICE
+
 
 class SfmReconstructor:
     """Run COLMAP or GLOMAP on an already prepared image-pair database."""
@@ -46,9 +48,9 @@ class SfmReconstructor:
         options.mapper.bundle_adjustment.refine_focal_length = False
         options.mapper.bundle_adjustment.refine_principal_point = False
         options.mapper.bundle_adjustment.refine_extra_params = False
-        options.mapper.global_positioning.use_gpu = True
+        options.mapper.global_positioning.use_gpu = DEVICE == "cuda"
         options.mapper.global_positioning.min_num_images_gpu_solver = 3
-        options.mapper.bundle_adjustment.ceres.use_gpu = True
+        options.mapper.bundle_adjustment.ceres.use_gpu = DEVICE == "cuda"
         return options
 
     def _incremental_options(self):
@@ -59,7 +61,7 @@ class SfmReconstructor:
             ba_refine_principal_point=False,
             ba_refine_extra_params=False,
         )
-        options.ba_use_gpu = True
+        options.ba_use_gpu = DEVICE == "cuda"
         options.mapper.init_min_num_inliers = self.minimum_pair_inliers
         options.mapper.abs_pose_min_num_inliers = self.minimum_pair_inliers
         options.random_seed = 0
