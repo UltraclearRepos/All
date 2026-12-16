@@ -25,7 +25,8 @@ cd D:\ncn\ultraclear\All\live_session
 
 `--replay <session>`: no devices are opened; the camera, US and detector streams are played
 from the `input/` folders of an existing session at their recorded pace, as if they came live.
-While measuring, every window takes the recorded measurement closest in time.
+In phase 2 the recorded detector measurements play by themselves (no Measure), unchanged and
+each at its recorded time, so gamma pairs them with the replayed poses as in the recorded session.
 
 - The session folder is typed in the page, relative to `All/data` (e.g. `online/session_1`) and
   created when a phase starts. Phase 1 needs a new folder: it is refused when the folder
@@ -42,7 +43,8 @@ While measuring, every window takes the recorded measurement closest in time.
   each measurement the page warns when gamma will skip it: no valid pose within `MAX_POSE_GAP_S`
   (read from reconstruct_gamma.py) of the middle of the window. Phase 1 needs no waiting:
   mapping and segmentation take every frame, a slow start only delays them.
-- Devices: `live_config.py` (camera name/size/FPS/focus, USG DLL, detector port, default window).
+- Devices: `All/settings.py` (camera name/size/FPS/focus, USG DLL, detector port, default window);
+  server and stream settings: `live_config.py`.
 - Libraries: FastAPI + uvicorn (server), pyserial (detector), psutil (stopping stage processes),
   vtk (surface decimation + PLY), cv2_enumerate_cameras (camera by name), three.js from the jsDelivr CDN (the page needs internet access
   for it). Python packages: `requirements.txt`.

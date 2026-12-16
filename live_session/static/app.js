@@ -53,7 +53,10 @@ $("measure").onclick = () => {
 function measureText(detector) {
   if (!detector) return "";
   const last = detector.last;
-  let text = detector.measuring ? `measuring, one result every ${detector.window_s} s` : "";
+  let text = detector.replay
+    ? (detector.recording ? `replaying the recorded measurements: ${detector.measurements} of ${detector.replay_total}`
+       + (detector.measuring ? "" : " (finished)") : "")
+    : detector.measuring ? `measuring, one result every ${detector.window_s} s` : "";
   if (last) {
     const time = new Date(last.timestamp * 1000).toLocaleTimeString();
     text += `${text ? "<br>" : ""}last (${time}): [${last.counts.join(", ")}] in ${last.window_s} s`;
@@ -118,10 +121,12 @@ function render(status) {
   const measure = $("measure");
   measure.textContent = measuring ? "Stop measure" : "Measure";
   measure.className = measuring ? "stop" : "primary";
-  measure.disabled = ui.pending ||
+  const replay = Boolean(detector && detector.replay);  // the recorded measurements play by themselves
+  measure.disabled = replay || ui.pending ||
     (!measuring && (phases["2"] !== "recording" || !(detector && detector.recording) || !trackingOk));
-  measure.title = measuring || trackingOk ? "" : "Enabled while tracking is OK";
-  $("windowS").disabled = measuring;
+  measure.title = replay ? "Replay: the recorded measurements play at their times"
+    : measuring || trackingOk ? "" : "Enabled while tracking is OK";
+  $("windowS").disabled = replay || measuring;
   $("measureResult").innerHTML = measureText(detector);
   renderTracking(status.tracking);
   $("abort").disabled = !status.busy || ui.pending;

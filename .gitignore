@@ -7,14 +7,12 @@ gamma_reconstruction/onMockData/article_results
 IMU_Camera_Tracking/Camera/calibrations/camera_jabra_640_360
 IMU_Camera_Tracking/Camera/calibrations/NewCamera_640_360
 IMU_Camera_Tracking/Camera/calibrations/NewCamera_640_360_325focus
-IMU_Camera_Tracking/Camera/calibrations/NewCamera_640_360_400focus
 IMU_Camera_Tracking/Camera/calibrations/640_360_325focus_2026-10-28_16.07.31_cam1.webm
 IMU_Camera_Tracking/Camera/calibrations/640_360_400focus_2026-10-28_15.54.34_cam1.webm
-US_reconstruction/models
+IMU_Camera_Tracking/Camera/calibrations/calib_frames
+US_reconstruction/models/segmentation/*
 .venv
 gamma_reconstruction_Robin/__pycache__
 gamma_reconstruction_Robin/scripts/__pycache__
-gamma_reconstruction_Robin/cal
-gamma_reconstruction_Robin/Messdaten
 uclr_acquisition
 live_session/__pycache__

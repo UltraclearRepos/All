@@ -1,15 +1,19 @@
-"""Settings used in the orchestrator flow (scripts/ and the src/ modules they run)."""
+"""Settings used in the orchestrator flow (scripts/ and the src/ modules they run).
+Segmentation model, tasks and US depth come from All/settings.py."""
 
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
+sys.path.append(str(ROOT.parent))  # All/settings.py: the settings changed between sessions
+import settings  # noqa: E402
 
 
 # Segmentation (segment_frames.py)
 SEGMENTATION_MODEL_NAME = "unet"
-SEGMENTATION_CHECKPOINT = ROOT / "models" / "segmentation" / "online_session_9_best-epoch=173.ckpt"
-# Select either task or both. Output labels: thyroid=1, nodule=2 (nodule wins overlaps).
-SEGMENTATION_TASKS = ["thyroid", "nodule"]
+SEGMENTATION_CHECKPOINT = ROOT / "models" / "segmentation" / settings.SEGMENTATION_MODEL
+# Either task or both. Output labels: thyroid=1, nodule=2 (nodule wins overlaps).
+SEGMENTATION_TASKS = settings.SEGMENTATION_TASKS
 SEGMENTATION_DEVICE = None  # None = cuda when available
 # Test mode: a fixed mask instead of the model (the model is then not loaded).
 # Each corner is [x, y] as fractions of the frame, measured from the TOP-LEFT pixel:
@@ -25,7 +29,7 @@ FIXED_MASK_CORNERS = None
 FIXED_MASK_LABEL = 1
 # Pixel size of the US frames (sx, sy) [mm/px]. The image fills all 512 rows (black bars
 # only on the sides) and is not stretched, so sx = sy = depth / rows.
-US_DEPTH_MM = 70.0  # depth set on the scanner
+US_DEPTH_MM = settings.US_DEPTH_MM  # depth set on the scanner
 US_IMAGE_ROWS = 512
 SPACING_XY_MM = (US_DEPTH_MM / US_IMAGE_ROWS, US_DEPTH_MM / US_IMAGE_ROWS)
 

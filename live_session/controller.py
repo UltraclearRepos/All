@@ -530,10 +530,16 @@ class Controller:
             self._start_job(["tracking"])
             self.phases["2"] = "recording"
             self.say("phase 2: recording camera" + (" + detector" if detector else "") + ", tracking + gamma running")
+            if detector is not None and self.devices.replay_session is not None:
+                # Replay: the recorded measurements, each at its recorded time (no Measure)
+                detector.start_measuring(None, self._on_measurement)
+                self.say("detector: replaying the recorded measurements at their times")
 
     def start_measuring(self, window_s):
         """The detector counts without a break until stop_measuring(); every window_s seconds
         one measurement -> input/detector/<timestamp>.csv (gamma picks each one up)."""
+        if self.devices.replay_session is not None:
+            raise RuntimeError("Replay plays the recorded measurements at their times (no Measure)")
         if not 0.5 <= window_s <= 600:
             raise ValueError("Measurement window must be 0.5-600 s")
         with self.lock:

@@ -12,9 +12,8 @@ os.environ["TORCH_HOME"] = str(PROJECT_DIR / ".venv" / "torch_cache")
 import cv2
 import numpy as np
 import torch
-from geometry.coordinate_frames import (
-    get_tracked_point_offset_camera_mm,
-)
+import config_orchestrator
+from geometry.coordinate_frames import get_camera_to_probe_transform
 from mapping.adaptive_skin_mask import AdaptiveSkinMask
 from mapping.feature_matching import DEVICE, LightGlueFeatureMatching
 from mapping.skin_map_builder import SkinMapBuilder
@@ -196,9 +195,11 @@ def run_tracking(
     if aruco_size_mm <= 0.0:
         raise ValueError("aruco_size_mm must be positive")
 
-    tracked_point_offset_camera_mm = get_tracked_point_offset_camera_mm(
-        cylinder_orientation
-    )
+    tracked_point_offset_camera_mm = get_camera_to_probe_transform(
+        config_orchestrator.PROBE_AXES_IN_CAMERA,
+        config_orchestrator.CAMERA_ROTATION_IN_PROBE_DEG,
+        config_orchestrator.CAMERA_POSITION_IN_PROBE_MM,
+    )[:3, 3]
 
     feature_type = feature_type.lower()
     if not torch.cuda.is_available() and DEVICE == "cuda":
