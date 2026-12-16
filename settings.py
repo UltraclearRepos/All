@@ -40,10 +40,10 @@ PROBE_AXES_IN_CAMERA = (
 )
 # Tilt of the camera relative to that mounting [deg], about the probe axes x, y, z in this order
 # (right-hand rule). A camera on the -z side tilted towards the probe: (positive angle, 0, 0).
-CAMERA_ROTATION_IN_PROBE_DEG = (0.0, 0.0, 0.0)
+CAMERA_ROTATION_IN_PROBE_DEG = (-45.0, 0.0, 0.0)
 # Lens centre relative to the middle of the probe bottom, in probe axes [mm] (above the skin:
 # y negative); independent of the tilt.
-CAMERA_POSITION_IN_PROBE_MM = (0.0, -12.0, -7.0)
+CAMERA_POSITION_IN_PROBE_MM = (0.0, -12.0, 7.0)
 
 # ==================================================================================================
 #  ULTRASOUND  (live app, segmentation, reconstruction)
@@ -51,6 +51,7 @@ CAMERA_POSITION_IN_PROBE_MM = (0.0, -12.0, -7.0)
 
 # --- Device ---------------------------------------------------------------------------------------
 # Telemed usgfw2 wrapper DLL (uclr_acquisition setup.json "usg_dll_path").
+# SET IT on every computer: the path of usgfw2wrapper.dll in the extracted research tools.
 USG_DLL_PATH = (
     r"D:\ncn\ultraclear\externalSoftware\Real-time Imaging for the Research"
     r"\usgfw2wrapper_C++_sources\x64\Release\usgfw2wrapper.dll"

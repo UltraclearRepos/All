@@ -38,6 +38,9 @@ A short checklist. Details are in [README.md](README.md); all settings named her
 
 ## 4. Ultrasound probe
 
+Set `USG_DLL_PATH` in `settings.py` to `usgfw2wrapper.dll` on this computer
+(`...\usgfw2wrapper_C++_sources\x64\Release\usgfw2wrapper.dll`, README: *Devices and drivers*).
+
 In Echo Wave II set on the probe: **depth 70 mm** (= `US_DEPTH_MM`), **power high**,
 **gain 80%**. Close Echo Wave II.
 
