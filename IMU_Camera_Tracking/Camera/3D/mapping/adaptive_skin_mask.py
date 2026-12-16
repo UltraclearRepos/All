@@ -11,6 +11,7 @@ class SkinMaskResult:
     bounds: np.ndarray
 
 
+SKIN_MODEL_FILE = "skin_model.npz"  # in <mapping output>/map: the model learned while mapping
 SEED_CORNER_NAMES = ("top_left", "top_right", "bottom_right", "bottom_left")
 DEFAULT_SEED_CORNERS_FRACTION = {
     "top_left": (0.10, 0.15),
@@ -99,6 +100,33 @@ class AdaptiveSkinMask:
     @property
     def initialized(self):
         return self._centres is not None
+
+    def save(self, path):
+        """The learned skin model (colour clusters + threshold) -> path (.npz); False when
+        nothing was learned yet."""
+        if not self.initialized:
+            return False
+        np.savez(
+            path,
+            centres=self._centres,
+            scales=self._scales,
+            distance_threshold=self._distance_threshold,
+        )
+        return True
+
+    def load(self, path):
+        """Start from a saved skin model: no learning from the first frame, the model goes on
+        adapting frame by frame (learning_rate)."""
+        with np.load(path) as data:
+            centres = np.asarray(data["centres"], dtype=np.float64)
+            scales = np.asarray(data["scales"], dtype=np.float64)
+            distance_threshold = float(data["distance_threshold"])
+        if centres.shape != (self.cluster_count, 3) or scales.shape != centres.shape:
+            raise ValueError(
+                f"Skin model {path} has {centres.shape[0]} clusters, expected {self.cluster_count}"
+            )
+        self._centres, self._scales = centres, scales
+        self._distance_threshold = distance_threshold
 
     @property
     def average_compute_ms(self):

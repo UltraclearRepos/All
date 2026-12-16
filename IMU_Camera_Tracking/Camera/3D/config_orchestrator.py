@@ -18,7 +18,7 @@ CAMERA_POSITION_IN_PROBE_MM = settings.CAMERA_POSITION_IN_PROBE_MM
 
 # Skin region
 FEATURE_ROI_BOTTOM_FRACTION = 1.0
-USE_ADAPTIVE_SKIN_MASK = True
+USE_ADAPTIVE_SKIN_MASK = True  # tracking uses the model learned while mapping (map/skin_model.npz)
 # Skin seed quadrilateral. Each corner is [x, y]: fractions of frame width and
 # height measured from that corner's nearest vertical and horizontal edges.
 SEED_CORNERS_FRACTION = {

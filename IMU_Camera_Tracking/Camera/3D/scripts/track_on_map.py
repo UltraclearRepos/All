@@ -1,6 +1,7 @@
 """Track the probe on the frozen camera map, frame by frame.
 
     <map-dir>/map/global_map.npz                                (build_map.py)
+    <map-dir>/map/skin_model.npz                                skin mask model of the mapping pass (build_map.py)
     <input-dir>/frames/*.png + <input-dir>/timestamps/*.csv     (frames after the mapping pass)
         ->  <output-dir>/poses/<timestamp>.npz  T_map_probe of one frame, written right after that frame
                                               (NaN + valid=False when lost)
@@ -40,7 +41,7 @@ import numpy as np
 import config_orchestrator as config
 from geometry.coordinate_frames import get_camera_to_probe_transform
 from geometry.probe_poses import probe_poses_from_camera, save_probe_pose_frame
-from mapping.adaptive_skin_mask import AdaptiveSkinMask
+from mapping.adaptive_skin_mask import SKIN_MODEL_FILE, AdaptiveSkinMask
 from mapping.feature_matching import LightGlueFeatureMatching
 from mapping.frame_folder import iterate_frames, iterate_latest_frames
 from mapping.mapping_data import load_frozen_map
@@ -82,7 +83,16 @@ def parse_arguments():
     return parser.parse_args()
 
 
-def create_tracker(global_map):
+def create_skin_mask(skin_model_path):
+    """The skin model learned while mapping (build_map.py), adapted further frame by frame."""
+    if not config.USE_ADAPTIVE_SKIN_MASK:
+        return None
+    skin_mask = AdaptiveSkinMask(seed_corners_fraction=config.SEED_CORNERS_FRACTION)
+    skin_mask.load(skin_model_path)
+    return skin_mask
+
+
+def create_tracker(global_map, skin_model_path):
     feature_matching = LightGlueFeatureMatching(
         config.FEATURE_ROI_BOTTOM_FRACTION,
         feature_type=config.FEATURE_TYPE,
@@ -90,11 +100,7 @@ def create_tracker(global_map):
         mask_aruco_features=config.MASK_ARUCO_FEATURES,
         aruco_size_mm=config.ARUCO_SIZE_MM,
         aruco_mask_margin_mm=config.ARUCO_MASK_MARGIN_MM,
-        adaptive_skin_mask=(
-            AdaptiveSkinMask(seed_corners_fraction=config.SEED_CORNERS_FRACTION)
-            if config.USE_ADAPTIVE_SKIN_MASK
-            else None
-        ),
+        adaptive_skin_mask=create_skin_mask(skin_model_path),
     )
     return SkinMapTracker(
         np.load(config.CAMERA_MATRIX_PATH),
@@ -122,7 +128,7 @@ def main():
 
     map_path = arguments.map_dir / "map" / "global_map.npz"
     global_map = load_frozen_map(map_path)
-    tracker = create_tracker(global_map)
+    tracker = create_tracker(global_map, arguments.map_dir / "map" / SKIN_MODEL_FILE)
     camera_to_probe = get_camera_to_probe_transform(
         config.PROBE_AXES_IN_CAMERA, config.CAMERA_ROTATION_IN_PROBE_DEG, config.CAMERA_POSITION_IN_PROBE_MM
     )

@@ -1,7 +1,8 @@
 """Build the frozen camera map: frame-by-frame mapping pass, then the offline SfM/BA part.
 
     <input-dir>/frames/*.png + <input-dir>/timestamps/*.csv  (all frames belong to the mapping pass)
-        ->  <output-dir>/map/global_map.npz, <output-dir>/poses_mapping.npz,
+        ->  <output-dir>/map/global_map.npz, <output-dir>/map/skin_model.npz (skin mask for tracking),
+            <output-dir>/poses_mapping.npz,
             mapping diagnostics, build_map_summary.json
 
 --watch: frames are still being recorded; each is processed as it arrives, until
@@ -27,7 +28,7 @@ import numpy as np
 import config_orchestrator as config
 from geometry.coordinate_frames import get_camera_to_probe_transform
 from geometry.probe_poses import save_probe_pose_track, probe_poses_from_camera
-from mapping.adaptive_skin_mask import AdaptiveSkinMask
+from mapping.adaptive_skin_mask import SKIN_MODEL_FILE, AdaptiveSkinMask
 from mapping.feature_matching import LightGlueFeatureMatching
 from mapping.skin_map_builder import SkinMapBuilder
 from visualization.pose_plot import save_pose_plot
@@ -145,6 +146,11 @@ def main():
         save_pairing_video=config.SAVE_MAPPING_PAIRING_VIDEO and not arguments.no_videos,
         watch=arguments.watch,
     )
+    # Skin model at the end of the mapping pass: tracking starts from it (track_on_map.py)
+    skin_mask = feature_matching.adaptive_skin_mask
+    skin_model_path = output_dir / "map" / SKIN_MODEL_FILE
+    if skin_mask is not None and skin_mask.save(skin_model_path):
+        print(f"Saved: {skin_model_path}")
     poses_path = save_mapping_poses(global_map, output_dir / "poses_mapping.npz")
     save_diagnostics(input_dir, output_dir, global_map, feature_matching, save_videos=not arguments.no_videos)
 
