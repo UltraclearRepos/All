@@ -522,13 +522,16 @@ class DetectorStream:
 
 
 class ReplayDetectorStream(DetectorStream):
-    """Every window: the counts (and window) of the recorded measurement of an existing
-    input/detector folder that ended closest to the replay time."""
+    """The recorded measurements of an existing input/detector folder, unchanged (timestamp,
+    counts, window), each written when the replay clock reaches its timestamp. Started with
+    the recording (no Measure): the tracked poses of the replay carry the recorded frame
+    times, so gamma pairs every measurement with its pose as in the recorded session."""
 
     def __init__(self, source_dir, clock):
         super().__init__()
         self.source_dir = Path(source_dir)
         self.clock = clock
+        self.total = 0
 
     def connect(self):
         if not any(self.source_dir.glob("*.csv")):
@@ -539,10 +542,28 @@ class ReplayDetectorStream(DetectorStream):
         self.stop_recording()
         self.connected = False
 
+    def start_measuring(self, window_s=None, on_measurement=None):
+        """Plays the recorded measurements (window_s is theirs, the argument is ignored)."""
+        if not self.recording:
+            raise RuntimeError("Detector measurements are taken during phase 2")
+        if self.measuring:
+            raise RuntimeError("The recorded measurements are already being played")
+        self.error, self.window_s, self._on_measurement = None, None, on_measurement
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._run_measuring, name="detector-replay", daemon=True)
+        self._thread.start()
+
     def _windows(self, window_s):
-        while not self._stop.wait(window_s):
-            timestamp = self.clock.now()
-            path = min(self.source_dir.glob("*.csv"), key=lambda path: abs(float(path.stem) - timestamp))
+        paths = sorted(self.source_dir.glob("*.csv"), key=lambda path: float(path.stem))
+        self.total = len(paths)
+        for path in paths:
+            timestamp = float(path.stem)
+            if not self.clock.wait_until(timestamp, lambda: not self._stop.is_set()):
+                return
             with path.open(newline="", encoding="utf-8") as file:
                 row = next(csv.DictReader(file))
             yield timestamp, [int(float(row[f"D{i + 1}"])) for i in range(DETECTOR_COUNT)], float(row["window_s"])
+        print(f"[detector] replay finished: {self.total} recorded measurements")
+
+    def status(self):
+        return {**super().status(), "replay": True, "replay_total": self.total}

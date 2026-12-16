@@ -25,7 +25,8 @@ cd D:\ncn\ultraclear\All\live_session
 
 `--replay <session>`: no devices are opened; the camera, US and detector streams are played
 from the `input/` folders of an existing session at their recorded pace, as if they came live.
-While measuring, every window takes the recorded measurement closest in time.
+In phase 2 the recorded detector measurements play by themselves (no Measure), unchanged and
+each at its recorded time, so gamma pairs them with the replayed poses as in the recorded session.
 
 - The session folder is typed in the page, relative to `All/data` (e.g. `online/session_1`) and
   created when a phase starts. Phase 1 needs a new folder: it is refused when the folder

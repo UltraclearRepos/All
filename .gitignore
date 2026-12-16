@@ -14,7 +14,5 @@ US_reconstruction/models/segmentation/*
 .venv
 gamma_reconstruction_Robin/__pycache__
 gamma_reconstruction_Robin/scripts/__pycache__
-gamma_reconstruction_Robin/cal
-gamma_reconstruction_Robin/Messdaten
 uclr_acquisition
 live_session/__pycache__
