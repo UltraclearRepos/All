@@ -87,7 +87,7 @@ Set three values in `settings.py` (README: *Camera mount on the probe*):
 
    ```powershell
    .venv\Scripts\Activate.ps1
-   python .\live_session\server.py
+   sudo python .\live_session\server.py
    ```
 
 2. Put the ArUco marker flat on the skin next to the examined area. Type a **new** session folder
