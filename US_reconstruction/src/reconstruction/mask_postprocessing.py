@@ -1,10 +1,33 @@
 """Connect, clean and smooth reconstructed labels in physical 3D space."""
 
 import numpy as np
-import cupy as cp
-from cupyx.scipy import ndimage as ndi
+import torch
 from scipy.ndimage import find_objects, generate_binary_structure
 
+from config_orchestrator import DEVICE as CONFIGURED_DEVICE
+
+# Device: DEVICE from config_orchestrator.py, None = CUDA when available, otherwise CPU.
+# CUDA runs on cupy, CPU on scipy; xp is the array library and ndi its ndimage.
+DEVICE = CONFIGURED_DEVICE or ("cuda" if torch.cuda.is_available() else "cpu")
+if DEVICE.startswith("cuda"):
+    import cupy as xp
+    from cupyx.scipy import ndimage as ndi
+
+    BACKEND = "cupy"
+    if ":" in DEVICE:
+        xp.cuda.Device(int(DEVICE.partition(":")[2])).use()
+    DEVICE = f"cuda:{xp.cuda.runtime.getDevice()}"
+
+    def to_numpy(array):
+        return xp.asnumpy(array, blocking=True)
+elif DEVICE == "cpu":
+    xp = np
+    from scipy import ndimage as ndi
+
+    BACKEND = "scipy"
+    to_numpy = np.asarray
+else:
+    raise ValueError(f"Unsupported postprocessing device: {DEVICE}")
 
 CONNECTIVITY = generate_binary_structure(3, 3)
 
@@ -14,7 +37,7 @@ def largest_component(mask):
     components, count = ndi.label(mask, structure=CONNECTIVITY)
     if count <= 1:
         return mask.copy(), count
-    sizes = cp.bincount(components.ravel())
+    sizes = xp.bincount(components.ravel())
     sizes[0] = 0
     return components == sizes.argmax(), count
 
@@ -38,7 +61,7 @@ def mask_bounds(mask, margin):
 
 
 def smooth_mask(mask, sigma_voxels, threshold):
-    """Smooth a GPU mask, retaining the input if thresholding erases it."""
+    """Smooth a mask, retaining the input if thresholding erases it."""
     if np.any(sigma_voxels > 0):
         scores = ndi.gaussian_filter(
             mask.astype(np.float32), sigma=sigma_voxels, mode="constant", cval=0.0,
@@ -53,9 +76,9 @@ def smooth_mask(mask, sigma_voxels, threshold):
 def smooth_nodules(mask, sigma_voxels, threshold):
     """Smooth each 26-connected nodule independently, without size filtering."""
     components, count = ndi.label(mask, structure=CONNECTIVITY)
-    bounds = find_objects(cp.asnumpy(components, blocking=True))
+    bounds = find_objects(to_numpy(components))
     margin = np.ceil(4 * sigma_voxels).astype(int) + 1
-    result = cp.zeros_like(mask)
+    result = xp.zeros_like(mask)
     fallback_count = 0
     for component_id, box in enumerate(bounds, start=1):
         region = tuple(
@@ -77,7 +100,7 @@ def postprocess_segmentation_labels(
     smoothing_threshold=0.5,
     nodule_smoothing_sigma_mm=0.4,
 ):
-    """Clean thyroid (1) and independently smooth nodules (2) on CUDA.
+    """Clean thyroid (1) and independently smooth nodules (2).
 
     Thyroid uses closing, largest-component selection, smoothing and another
     largest-component selection. Nodules use only per-component smoothing.
@@ -110,9 +133,8 @@ def postprocess_segmentation_labels(
         return processed_labels, []
     closing_footprint = physical_ball(closing_radius_mm, spacing)
     closing_padding = np.asarray(closing_footprint.shape) // 2
-    device_id = cp.cuda.runtime.getDevice()
-    print(f"[MASK POSTPROCESS] device=cuda:{device_id}", flush=True)
-    closing_footprint = cp.asarray(closing_footprint)
+    print(f"[MASK POSTPROCESS] device={DEVICE}", flush=True)
+    closing_footprint = xp.asarray(closing_footprint)
     report = []
     thyroid_area = None
     # Reserve nodules first, then write thyroid only outside those voxels.
@@ -127,7 +149,7 @@ def postprocess_segmentation_labels(
         region = mask_bounds(mask, crop_margin)
         original_voxels = int((labels[region] == class_id).sum())
         mask = mask[region].copy()
-        mask = cp.asarray(mask)
+        mask = xp.asarray(mask)
 
         if class_id == 2:
             mask, components_before, fallback_count = smooth_nodules(
@@ -141,7 +163,7 @@ def postprocess_segmentation_labels(
                     slice(int(n), int(n) + size)
                     for n, size in zip(closing_padding, mask.shape)
                 )
-                mask = cp.pad(mask, [(int(n), int(n)) for n in closing_padding])
+                mask = xp.pad(mask, [(int(n), int(n)) for n in closing_padding])
                 mask = ndi.binary_closing(mask, structure=closing_footprint)
                 mask = mask[original_region]
             mask, components_after_closing = largest_component(mask)
@@ -149,17 +171,17 @@ def postprocess_segmentation_labels(
             fallback_count = int(fallback)
             mask, _ = largest_component(mask)
             # Thyroid area after the operations, with its holes (nodules inside it) filled.
-            thyroid_area = (region, cp.asnumpy(ndi.binary_fill_holes(mask), blocking=True))
-            mask &= cp.asarray(processed_labels[region] != 2)
+            thyroid_area = (region, to_numpy(ndi.binary_fill_holes(mask)))
+            mask &= xp.asarray(processed_labels[region] != 2)
 
         components_after = int(ndi.label(mask, structure=CONNECTIVITY)[1])
         # Synchronize and download the final mask before assembly and saving.
-        mask = cp.asnumpy(mask, blocking=True)
+        mask = to_numpy(mask)
         processed_labels[region][mask] = class_id
         report.append({
             "class_id": int(class_id),
-            "backend": "cupy",
-            "device": f"cuda:{device_id}",
+            "backend": BACKEND,
+            "device": DEVICE,
             "smoothing_sigma_mm": float(sigma_mm),
             "voxels_before": original_voxels,
             "components_before": components_before,
@@ -182,6 +204,6 @@ def postprocess_segmentation_labels(
         item = next(item for item in report if item["class_id"] == 2)
         item["voxels_outside_thyroid_removed"] = int(outside.sum())
         item["voxels_after"] = int(nodules.sum())
-        item["components_after"] = int(ndi.label(cp.asarray(nodules), structure=CONNECTIVITY)[1])
+        item["components_after"] = int(ndi.label(xp.asarray(nodules), structure=CONNECTIVITY)[1])
 
     return processed_labels, sorted(report, key=lambda item: item["class_id"])

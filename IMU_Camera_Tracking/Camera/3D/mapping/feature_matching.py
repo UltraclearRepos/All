@@ -7,7 +7,7 @@ from lightglue.utils import rbd
 from mapping.aruco_mask import ArucoMask
 from mapping.mapping_data import FeatureSet
 
-DEVICE = "cuda"
+DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 FEATURE_TYPES = ("disk", "sift")
 
 
@@ -36,6 +36,7 @@ class LightGlueFeatureMatching:
             )
 
         self.device = DEVICE
+        print(f"[FEATURE MATCHING] device={self.device}", flush=True)
         self.feature_type = feature_type
         self.max_features = max_features
         self.requires_scale_orientation = feature_type == "sift"

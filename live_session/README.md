@@ -52,3 +52,6 @@ each at its recorded time, so gamma pairs them with the replayed poses as in the
 
 Watch mode: a frame is complete once its `timestamps/<index>.csv` exists (written after the PNG).
 A script with `--watch` stops when its input folder contains the file `finished`.
+
+Mapping and US reconstruction select CUDA when available and otherwise run on CPU, including
+segmentation postprocessing. CPU processing can take considerably longer.

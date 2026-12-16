@@ -2,6 +2,7 @@ from pathlib import Path
 import json
 
 import numpy as np
+import torch
 
 from config_orchestrator import (
     BACKGROUND_THRESHOLD,
@@ -26,6 +27,10 @@ from src.utils.logging import log_io, timed_stage
 METHOD = "voxel_nearest"
 
 
+def reconstruction_device():
+    return DEVICE or ("cuda" if torch.cuda.is_available() else "cpu")
+
+
 def reconstruct_voxel_nearest(input_h5, image_key, background_threshold, voxel):
     """2D frames or labels with poses -> (volume, weights, origin, voxel)."""
     frames, poses, (sx, sy), _ = load_sweep_h5(input_h5, image_key=image_key)
@@ -42,7 +47,7 @@ def reconstruct_voxel_nearest(input_h5, image_key, background_threshold, voxel):
         center=CENTER,
         chunk_pixels=CHUNK_PIXELS,
         binary_input=False,
-        device_str=DEVICE,
+        device_str=reconstruction_device(),
         max_plane_dist=RECONSTRUCTION_MAX_PLANE_DISTANCE_MM,
     )
 

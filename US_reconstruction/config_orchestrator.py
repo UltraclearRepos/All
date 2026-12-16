@@ -71,7 +71,7 @@ RECONSTRUCTION_MAX_PLANE_DISTANCE_MM = 1.0
 PIXEL_SPACING = None  # None = spacing saved in labels.h5
 BACKGROUND_THRESHOLD = 0.0  # intensity volume only: darker voxels are empty
 CHUNK_PIXELS = None
-DEVICE = "cuda"
+DEVICE = None  # None = cuda when available, otherwise cpu
 
 # Postprocessing of the reconstructed segmentation (distances in mm).
 SEGMENTATION_POSTPROCESS_ENABLED = True
