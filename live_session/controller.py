@@ -21,6 +21,7 @@ import numpy as np
 import psutil
 
 import live_config as config
+import settings  # All/settings.py (on the path through live_config)
 from orchestrator_link import (
     CAMERA_MAPPING_DIR,
     CAMERA_TRACKING_DIR,
@@ -611,7 +612,7 @@ class Controller:
             "jobs": [job.status() for job in self.jobs[-6:]],
             "streams": streams,
             "tracking": self.tracking_status(),
-            "detector_window_s": config.DETECTOR_WINDOW_S,
+            "detector_window_s": settings.DETECTOR_WINDOW_S,
             "log_total": log_total,
             "log": log_lines,
         }

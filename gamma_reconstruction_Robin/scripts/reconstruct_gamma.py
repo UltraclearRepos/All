@@ -12,12 +12,13 @@
 For every measurement, in time order:
   1. the tracked pose closest to the middle of the measurement window; no valid pose within
      MAX_POSE_GAP_S -> the measurement is skipped (the estimator is not run),
-  2. Robin's MAP estimator (estimator.py): one point source (x, y, z, A) in the detector frame
-     (config.json + calibration; z = distance in front of the diode plane), with tracking as
-     gamma_test.py without --no-tracking: each window starts from the estimate of the previous
-     one (estimator.track, in the detector frame). Every window with counts updates the tracker,
-     also one without a usable pose (it then gets no result). The covariance is the tracker's,
-     inflated as gamma_test.py shows it (SIGMA_INFLATE),
+  2. Robin's MAP estimator (estimator.py) as gamma_test.py runs it, with the options of
+     gamma_reconstruction_Robin/config.py (defaults = gamma_test.py with no options): one point
+     source (x, y, z, A) in the detector frame (config.json + calibration; z = distance in front
+     of the diode plane). With tracking (default) each window starts from the estimate of the
+     previous one (estimator.track, in the detector frame); every window with counts updates the
+     tracker, also one without a usable pose (it then gets no result). The covariance is
+     inflated as gamma_test.py shows it (INFLATE),
   3. source to the map: p_map = T_map_probe @ T_PROBE_HOLDER @ p_detector.
 
 --watch: measurements and poses are still being recorded (track_on_map.py --watch tracks the
@@ -37,6 +38,7 @@ import os
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -45,14 +47,16 @@ sys.path.insert(0, str(ROBIN_DIR))
 sys.path.append(str(ROBIN_DIR.parent))  # All/settings.py: the settings changed between sessions
 import settings  # noqa: E402
 
+import config as gamma_config  # noqa: E402  (gamma_reconstruction_Robin/config.py)
 from estimator import MAPEstimator  # noqa: E402
 from laden import load_cal, load_geometry  # noqa: E402
+from messquellen import N_CH, fov_from_args  # noqa: E402
 from source_plot import SourcePlotter  # noqa: E402
 
 # ---------------------------------------------------------------- settings
-# Calibration, nominal activity and detector mount come from All/settings.py.
+# Detector mount from All/settings.py; calibration and estimator options from config.py.
 DETECTOR_CONFIG_PATH = ROBIN_DIR / "config.json"
-CALIBRATION_PATH = ROBIN_DIR / "cal" / settings.GAMMA_CALIBRATION
+CALIBRATION_PATH = ROBIN_DIR / "cal" / gamma_config.CAL
 
 # Detector frame (config.json) expressed in the probe frame of the tracking [mm]:
 # p_probe = T_PROBE_HOLDER @ p_detector.
@@ -63,24 +67,33 @@ POSE_TIME_IN_WINDOW = 0.5
 # A measurement whose closest pose is further away in time is skipped.
 MAX_POSE_GAP_S = 1.0  # also read by live_session (its pose check after a measurement)
 
-# Estimator settings (as in Robin's Start_Gamma_Test.bat / gamma_test.py defaults).
-LIKELIHOOD = "poisson"
-# (nominal activity [Bq], sigma of ln A); None = off
-ACTIVITY_PRIOR = None if settings.GAMMA_ACTIVITY_BQ is None else (float(settings.GAMMA_ACTIVITY_BQ), 0.5)
-Z_PRIOR = (40.0, 0.5)              # (z0 [mm], sigma of ln z); None = off
-XY_PRIOR = (38.5, 21.8, 30.0)      # (centre x, centre y, sigma) [mm] working-volume prior; None = off
-MAX_DIODE_DISPERSION = 10.0        # diodes with calibration phi above this are not used
+# Estimator: the options of gamma_reconstruction_Robin/config.py, resolved as gamma_test.py does.
+CALIBRATION = load_cal(CALIBRATION_PATH)
+IS_M4 = CALIBRATION["geom"].get("corr") is not None
+EXCLUDED_DIODES = {int(name.upper().lstrip("D")) - 1 for name in gamma_config.EXCLUDE}
+if not gamma_config.NO_AUTO_EXCLUDE:
+    EXCLUDED_DIODES |= {i for i, phi in enumerate(CALIBRATION["phi"]) if phi > 10}
+USED_DIODES = [i for i in range(N_CH) if i not in EXCLUDED_DIODES]
+INFLATE = gamma_config.INFLATE
+if INFLATE is None:
+    INFLATE = float(json.loads(CALIBRATION_PATH.read_text(encoding="utf-8")).get("inflate", 2.0))
+ACTIVITY_PRIOR = (gamma_config.ACTIVITY, gamma_config.ACTIVITY_SIGMA) if gamma_config.ACTIVITY else None
+Z_PRIOR = gamma_config.Z_PRIOR
+if Z_PRIOR == "auto":
+    Z_PRIOR = None if IS_M4 else (30.0, 0.6)
+elif Z_PRIOR == "none":
+    Z_PRIOR = None
+XY_PRIOR = fov_from_args(SimpleNamespace(
+    no_fov_prior=gamma_config.NO_FOV_PRIOR, fov_probe=gamma_config.FOV_PROBE,
+    fov_center=gamma_config.FOV_CENTER, fov_sigma=gamma_config.FOV_SIGMA,
+))
+LIKELIHOOD = gamma_config.LIKELIHOOD
 ESTIMATOR_STARTS = 2
-# Factor on the Laplace standard deviation, as gamma_test.py (--inflate); None = "inflate" of the
-# calibration file (gamma_test.py default 2.0 when it has none).
-SIGMA_INFLATE = None
-# Tracking as gamma_test.py without --no-tracking; False = every window on its own (--no-tracking).
-TRACKING = True
-# --q-static; None = gamma_test.py default: 2 for an M4 calibration (geom "corr"), otherwise 0 (off).
-# --q-pos follows gamma_test.py: 15 with q-static, 10 without. q_a and rho as in gamma_test.py.
-TRACKING_Q_STATIC = None
-TRACKING_Q_ACTIVITY = 0.05
-TRACKING_JUMP_WEIGHT = 0.05
+Q_STATIC = gamma_config.Q_STATIC if gamma_config.Q_STATIC is not None else (2.0 if IS_M4 else 0.0)
+Q_POS = gamma_config.Q_POS if gamma_config.Q_POS is not None else (15.0 if Q_STATIC > 0 else 10.0)
+TRACKING = None if gamma_config.NO_TRACKING else dict(
+    q_pos=Q_POS, q_a=0.05, rho=0.05, q_static=Q_STATIC if Q_STATIC > 0 else None,
+)
 
 SAVE_PLOTS = True  # plots/<timestamp>.png after every measurement
 
@@ -183,28 +196,14 @@ def load_measurement(path):
 
 # ---------------------------------------------------------------- estimation
 def create_estimator():
-    calibration = load_cal(CALIBRATION_PATH)
-    used_diodes = [i for i, phi in enumerate(calibration["phi"]) if phi <= MAX_DIODE_DISPERSION]
-    if len(used_diodes) < 4:
+    """MAPEstimator as gamma_test.py builds it, with the settings at the top of this file."""
+    if len(USED_DIODES) < 4:
         raise ValueError("Fewer than 4 usable diodes: x, y, z and A cannot be estimated.")
-    estimator = MAPEstimator(
-        load_geometry(DETECTOR_CONFIG_PATH), calibration, dt=1.0,
+    return MAPEstimator(
+        load_geometry(DETECTOR_CONFIG_PATH), CALIBRATION, dt=1.0,
         likelihood=LIKELIHOOD, prior_A=ACTIVITY_PRIOR, prior_z=Z_PRIOR, prior_xy=XY_PRIOR,
-        use=used_diodes, nstarts=ESTIMATOR_STARTS,
+        use=USED_DIODES, nstarts=ESTIMATOR_STARTS,
     )
-    inflate = SIGMA_INFLATE
-    if inflate is None:
-        inflate = float(json.loads(CALIBRATION_PATH.read_text(encoding="utf-8")).get("inflate", 2.0))
-    return estimator, used_diodes, inflate
-
-
-def tracking_options():
-    """estimator.track keyword arguments as gamma_test.py sets them (without --no-tracking)."""
-    q_static = TRACKING_Q_STATIC
-    if q_static is None:
-        q_static = 2.0 if load_cal(CALIBRATION_PATH)["geom"].get("corr") is not None else 0.0
-    return dict(q_pos=15.0 if q_static > 0 else 10.0, q_a=TRACKING_Q_ACTIVITY, rho=TRACKING_JUMP_WEIGHT,
-                q_static=q_static if q_static > 0 else None)
 
 
 def estimate_source(estimator, counts, window_s, inflate):
@@ -260,10 +259,10 @@ def main():
 
     poses = TrackedPoses(arguments.poses_dir, arguments.watch)
 
-    estimator, used_diodes, inflate = create_estimator()
-    options = tracking_options() if TRACKING else None
-    print(f"Estimator: diodes {[f'D{i + 1}' for i in used_diodes]}, calibration {CALIBRATION_PATH.name}, "
-          f"sigma x {inflate:g}, " + (f"tracking {options}" if TRACKING else "no tracking"))
+    estimator = create_estimator()
+    print(f"Estimator: diodes {[f'D{i + 1}' for i in USED_DIODES]}, calibration {CALIBRATION_PATH.name}, "
+          f"activity prior {ACTIVITY_PRIOR}, z prior {Z_PRIOR}, xy prior {XY_PRIOR}, likelihood {LIKELIHOOD}, "
+          f"sigma x {INFLATE:g}, " + (f"tracking {TRACKING}" if TRACKING else "no tracking"))
     plotter = SourcePlotter(arguments.surfaces_dir) if SAVE_PLOTS else None
     if plotter is not None and not plotter.surfaces:
         print(f"No US surfaces in {arguments.surfaces_dir}: plots show the sources only")
@@ -300,7 +299,7 @@ def main():
             })
         else:
             usable, reason = False, "no tracked poses"
-        if counts[used_diodes].sum() <= 0:  # skipped by gamma_test.py too (tracker unchanged)
+        if counts[USED_DIODES].sum() <= 0:  # skipped by gamma_test.py too (tracker unchanged)
             print(f"{measurement_path.name}: skipped (no counts)")
             if len(pose_paths):
                 matches[-1]["used"] = 0
@@ -313,11 +312,11 @@ def main():
         # counts updates the tracker, as in gamma_test.py, also one that gets no result.
         if TRACKING:
             position_detector, covariance_detector, activity_bq, expected_counts, mode = track_source(
-                estimator, counts, window_s, inflate, options
+                estimator, counts, window_s, INFLATE, TRACKING
             )
         else:
             position_detector, covariance_detector, activity_bq, expected_counts = estimate_source(
-                estimator, counts, window_s, inflate
+                estimator, counts, window_s, INFLATE
             )
             mode = ""
         if not usable:
@@ -343,7 +342,7 @@ def main():
             "sigma_detector": rounded(np.sqrt(np.clip(np.diag(covariance_detector), 0.0, None))),
             "expected_counts": rounded(expected_counts),
             "T_map_probe": rounded(T_map_probe, 6),
-            "tracking": TRACKING,
+            "tracking": TRACKING is not None,
             "tracking_mode": mode,
             # State after this window (x, y, z, ln A and covariance), for a later run to continue.
             "tracker_state": None if not TRACKING else {

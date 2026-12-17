@@ -82,7 +82,7 @@ Set three values in `settings.py` (README: *Camera mount on the probe*):
 2. In `settings.py` set `DETECTOR_PORT` (e.g. `"COM4"`). Close every other program that uses
    this port (acquisition tool, serial monitor).
 3. Check `GAMMA_CALIBRATION` (file in `gamma_reconstruction_Robin/cal/`) and
-   `GAMMA_ACTIVITY_BQ` (nominal activity of the source).
+   `GAMMA_ACTIVITY_BQ` (`None` = no activity prior, as `gamma_test.py` with no options).
 
 ## 8. Experiment
 

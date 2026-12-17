@@ -70,11 +70,14 @@ SEGMENTATION_TASKS = ["thyroid", "nodule"]  # either or both; labels thyroid=1, 
 # --- Device ---------------------------------------------------------------------------------------
 # Serial port of the Teensy (uclr_acquisition setup.json "detector_port").
 DETECTOR_PORT = "COM4"
+DETECTOR_BAUDRATE = 115200  # serial speed of the Teensy (gamma_test.py --baud)
 DETECTOR_WINDOW_S = 3.0     # measurement window proposed in the page [s]
 
 # --- Calibration and source -----------------------------------------------------------------------
 GAMMA_CALIBRATION = "cal_32mm_20261119.json"  # in gamma_reconstruction_Robin/cal
-GAMMA_ACTIVITY_BQ = 30000.0  # nominal activity of the source (estimator prior); None = no prior
+# Nominal activity of the source [Bq] (estimator prior); None = no prior, as gamma_test.py
+# run with no options.
+GAMMA_ACTIVITY_BQ = None
 
 # --- Mount on the US probe ------------------------------------------------------------------------
 # Detector frame (config.json, Robin's drawing) in probe axes [mm]: p_probe = DETECTOR_IN_PROBE @
