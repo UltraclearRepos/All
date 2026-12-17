@@ -60,7 +60,7 @@ US_DEPTH_MM = 70.0          # depth set on the scanner; pixel size = depth / 512
 
 # --- Segmentation ---------------------------------------------------------------------------------
 # Checkpoint in US_reconstruction/models/segmentation (not in git).
-SEGMENTATION_MODEL = "online_session_9_best-epoch=173.ckpt"
+SEGMENTATION_MODEL = "online_session_1_5_best-epoch=190.ckpt"
 SEGMENTATION_TASKS = ["thyroid", "nodule"]  # either or both; labels thyroid=1, nodule=2
 
 # ==================================================================================================
