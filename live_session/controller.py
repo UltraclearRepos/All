@@ -241,6 +241,8 @@ class SceneReader:
         self.session = session
         self.surfaces_key = None
         self.surfaces = {}        # class_id -> PLY bytes
+        self.volumes_key = None
+        self.volumes = None       # volumes.json of the reconstruction: {"thyroid_with_nodules_ml", "nodules_ml"}
         self.seen_poses = set()
         self.trail = deque(maxlen=self.TRAIL)
         self.pose = None
@@ -292,6 +294,18 @@ class SceneReader:
         self.surfaces_key, self.surfaces = key, surfaces
         self.surface_version += 1
 
+    def _volumes(self):
+        path = self.session / US_RECONSTRUCTION_DIR / "volumes.json"
+        try:
+            key = path.stat().st_mtime
+            if key != self.volumes_key:
+                self.volumes = json.loads(path.read_text(encoding="utf-8"))
+                self.volumes_key = key
+        except FileNotFoundError:
+            self.volumes_key, self.volumes = None, None
+        except (OSError, ValueError):
+            pass  # reconstruct is still writing it: read again at the next poll
+
     def _poses(self):
         directory = self.session / TRACKING_DIR / "poses"
         if not directory.is_dir():
@@ -336,12 +350,14 @@ class SceneReader:
         if session is None:
             return {"session": None}
         self._surfaces()
+        self._volumes()
         self._poses()
         self._gamma()
         return {
             "session": str(session),
             "surface_version": self.surface_version,
             "surfaces": sorted(self.surfaces),  # class ids; PLY from /api/surface/<class_id>.ply
+            "volumes": self.volumes,
             "pose": self.pose,
             "trail": list(self.trail),
             "sources": sorted(self.sources.values(), key=lambda source: source["measurement_timestamp"]),

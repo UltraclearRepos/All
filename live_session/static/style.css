@@ -103,6 +103,7 @@ button.danger { border-color: var(--danger); color: var(--danger); }
 .badge.starting, .badge.searching { background: #fef3c7; color: var(--warn); }
 .badge.lost, .badge.stalled { background: #fde2d4; color: var(--danger); }
 .hud { position: absolute; top: 10px; left: 12px; color: #cbd5e1; font-size: 12px; font-family: Consolas, monospace; white-space: pre; pointer-events: none; }
+.volumes { position: absolute; bottom: 34px; left: 12px; color: #e2e8f0; font-size: 13px; font-family: Consolas, monospace; white-space: pre; pointer-events: none; }
 .legend { position: absolute; bottom: 10px; left: 12px; display: flex; gap: 14px; color: #cbd5e1; font-size: 12px; pointer-events: none; }
 .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
 .swatch.thyroid { background: #d9a441; }
