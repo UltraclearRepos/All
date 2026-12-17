@@ -2,21 +2,14 @@
 
 Every value is one gamma_test.py option (named in the comment), set to the default it has when
 gamma_test.py runs with no options. Change one here to test it; no code change is needed.
-Data collection options of gamma_test.py (--port, --window, --record, ...) are not here: the
-measurement window is DETECTOR_WINDOW_S in All/settings.py.
+Data collection options of gamma_test.py (--port, --window, --record, ...) are not here: they
+are DETECTOR_* in All/settings.py.
 """
 
-import sys
-from pathlib import Path
-
-sys.path.append(str(Path(__file__).resolve().parent.parent))  # All/settings.py
-import settings  # noqa: E402
-
-# --cal: calibration file in cal/ (All/settings.py: changes with the detector).
-CAL = settings.GAMMA_CALIBRATION
-# --activity: nominal activity of the source [Bq] -> activity prior; None = no prior
-# (All/settings.py: changes with the source).
-ACTIVITY = settings.GAMMA_ACTIVITY_BQ
+# --cal: calibration file of this detector, in cal/.
+CAL = "cal_32mm_20261119.json"
+# --activity: nominal activity of the source [Bq] -> activity prior; None = no prior.
+ACTIVITY = None
 # --activity-sigma: width of the activity prior (sigma of ln A).
 ACTIVITY_SIGMA = 0.5
 # --z-prior: "auto" (off for an M4 calibration, (30, 0.6) otherwise), "none" or (z0 [mm], sigma of ln z).

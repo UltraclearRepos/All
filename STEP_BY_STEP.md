@@ -81,8 +81,8 @@ Set three values in `settings.py` (README: *Camera mount on the probe*):
    appears when plugged in and disappears when unplugged).
 2. In `settings.py` set `DETECTOR_PORT` (e.g. `"COM4"`). Close every other program that uses
    this port (acquisition tool, serial monitor).
-3. Check `GAMMA_CALIBRATION` (file in `gamma_reconstruction_Robin/cal/`) and
-   `GAMMA_ACTIVITY_BQ` (`None` = no activity prior, as `gamma_test.py` with no options).
+3. Check `CAL` in `gamma_reconstruction_Robin/config.py` (calibration file of this detector, in
+   `gamma_reconstruction_Robin/cal/`).
 
 ## 8. Experiment
 
