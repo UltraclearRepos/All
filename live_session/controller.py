@@ -406,7 +406,11 @@ class Controller:
         self.recording.append(stream)
 
     def _stop_recording(self):
+        """All streams stop taking data at once; then each writes its queue. (One after the
+        other, a long queue of the camera kept the US recording until it was written.)"""
         streams, self.recording = self.recording, []
+        for stream in streams:
+            stream.stop_taking()
         for stream in streams:
             stream.stop_recording()
 

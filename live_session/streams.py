@@ -63,6 +63,7 @@ class FrameStream:
         self.running = False
         self.error = None
         self._queue = None
+        self._writing_queue = None  # after stop_taking: the queue still being written
         self._writer_thread = None
         self._output_dir = None
         self.recorded = 0
@@ -108,13 +109,21 @@ class FrameStream:
             target=self._write_loop, args=(writer, self._queue), name=f"{self.name}-writer", daemon=True)
         self._writer_thread.start()
 
-    def stop_recording(self):
-        """Stop taking frames, write the queued ones, then <folder>/finished."""
+    def stop_taking(self):
+        """Stop taking frames at once; the queued ones are still written (stop_recording waits)."""
         if not self.recording:
             return
         frames_queue, self._queue = self._queue, None
         frames_queue.put(None)
+        self._writing_queue = frames_queue
+
+    def stop_recording(self):
+        """Stop taking frames, write the queued ones, then <folder>/finished."""
+        self.stop_taking()
+        if self._writer_thread is None:
+            return
         self._writer_thread.join()
+        self._writer_thread, self._writing_queue = None, None
         mark_finished(self._output_dir)
         print(f"[{self.name}] {self.recorded} frames -> {self._output_dir}")
 
@@ -145,11 +154,13 @@ class FrameStream:
         return buffer.tobytes() if ok else None
 
     def status(self):
+        frames_queue = self._queue if self._queue is not None else self._writing_queue
         return {
             "connected": self.connected,
             "recording": self.recording,
             "frames": self.recorded,
-            "queued": self._queue.qsize() if self._queue is not None else 0,
+            "writing": self._writing_queue is not None,  # stopped, the queued frames are still written
+            "queued": frames_queue.qsize() if frames_queue is not None else 0,
             "error": self.error,
         }
 
@@ -220,7 +231,8 @@ class CameraStream(FrameStream):
 
 class USGStream(FrameStream):
     """Telemed probe through usgfw2wrapper.dll (as uclr_acquisition/sensors/usg.py); frames are
-    written grayscale with the sides cropped like unpack_us.py."""
+    written grayscale with the sides cropped like unpack_us.py. A read identical to the previous
+    one (the scanner has drawn no new frame yet) is skipped."""
 
     name = "us"
     SIZE = 512
@@ -264,12 +276,17 @@ class USGStream(FrameStream):
                 pass
 
     def _capture_loop(self):
+        previous = None
         while self.running:
             self.lib.return_pixel_values(self.buffer)
             timestamp = time.time()
             blue = np.ctypeslib.as_array(self.buffer)[0::4].astype(np.uint8)
-            image = blue.reshape((self.SIZE, self.SIZE), order="F")[:, ::-1].T
-            self._publish(crop_us_sides(np.ascontiguousarray(image)), timestamp)
+            # The DLL returns the bitmap the mixer shows now: until the scanner draws a new
+            # frame it is the same one again. Only new frames are taken (timestamp = first read).
+            if previous is None or not np.array_equal(blue, previous):
+                previous = blue
+                image = blue.reshape((self.SIZE, self.SIZE), order="F")[:, ::-1].T
+                self._publish(crop_us_sides(np.ascontiguousarray(image)), timestamp)
             time.sleep(config.USG_POLL_S)
 
 
@@ -325,9 +342,9 @@ class ReplayFrameStream(FrameStream):
         self.exhausted = False
         self._play.set()
 
-    def stop_recording(self):
+    def stop_taking(self):
         self._play.clear()
-        super().stop_recording()
+        super().stop_taking()
 
     def _capture_loop(self):
         while self.running:
@@ -410,6 +427,10 @@ class DetectorStream:
         (output_dir / FINISHED_MARKER).unlink(missing_ok=True)
         self.measurements, self.last, self.error = 0, None, None
         self._output_dir = output_dir
+
+    def stop_taking(self):
+        """As FrameStream.stop_taking: no new measurement from now on."""
+        self.stop_measuring()
 
     def stop_recording(self):
         """Stops measuring (the full windows are saved), then <folder>/finished."""

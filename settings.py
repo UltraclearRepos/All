@@ -20,7 +20,7 @@ CAMERA_WIDTH = 640
 CAMERA_HEIGHT = 480
 CAMERA_FPS = 15             # as recorded by uclr_acquisition
 CAMERA_FOURCC = "MJPG"      # None = camera default
-CAMERA_FOCUS = 50          # manual focus value (autofocus off); None = leave the camera as it is
+CAMERA_FOCUS = 160          # manual focus value (autofocus off); None = leave the camera as it is
 
 # --- Calibration and map scale --------------------------------------------------------------------
 # Folder in IMU_Camera_Tracking/Camera/calibrations (calibrate_camera.py), calibrated at

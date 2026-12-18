@@ -77,8 +77,10 @@ function streamText(name, stream) {
     if (stream.recording) text += `, ${stream.measurements} saved`;
     return text;
   }
-  let text = stream.recording ? `recording, ${stream.frames} frames` : "connected";
-  if (stream.queued > 15) text += `, ${stream.queued} queued`;
+  let text = stream.recording ? `recording, ${stream.frames} frames`
+    : stream.writing ? `stopped, writing: ${stream.frames} frames` : "connected";
+  if (stream.writing) text += `, ${stream.queued} left`;
+  else if (stream.queued > 15) text += `, ${stream.queued} queued`;
   if (stream.replay_finished) text += " (replay finished)";
   return text;
 }
