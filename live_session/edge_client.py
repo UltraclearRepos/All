@@ -8,6 +8,7 @@ Usage:
 
 import argparse
 import sys
+import threading
 import time
 import requests
 import cv2
@@ -27,6 +28,7 @@ class EdgeClient:
         self.us = USGStream()
         self.detector = DetectorStream()
         self.active_stream = None
+        self._upload_locks = {}
 
     def _post(self, endpoint, json_data=None, files=None):
         url = f"{self.server_url}{endpoint}"
@@ -58,20 +60,39 @@ class EdgeClient:
 
     def stop_phase1(self):
         print("[edge] Stopping Phase 1...")
-        self.camera.stop_recording()
-        self.us.stop_recording()
+        with self._upload_locks["mapping"]:
+            self.camera.stop_recording()
+        with self._upload_locks["us"]:
+            self.us.stop_recording()
         self.camera.disconnect()
         self.us.disconnect()
         self._post("/api/cloud/phase1/stop")
-        print("[edge] Phase 1 finished.")
+        print("[edge] Phase 1 recording stopped; cloud processing continues.")
+
+    def wait_for_phase1(self):
+        print("[edge] Waiting for cloud Phase 1 processing...")
+        while True:
+            response = requests.get(f"{self.server_url}/api/status", timeout=10)
+            response.raise_for_status()
+            status = response.json()
+            if (status["session_name"] != Path(self.session_name).as_posix()
+                    and status["session"] != str(Path(self.session_name))):
+                raise RuntimeError("Cloud session changed while waiting for Phase 1")
+            phase = status["phases"]["1"]
+            if phase == "done":
+                print("[edge] Cloud Phase 1 finished.")
+                return
+            if phase != "processing":
+                raise RuntimeError(f"Cloud Phase 1 is {phase}; inspect the cloud logs")
+            time.sleep(2)
 
     def start_phase2(self, use_detector=True):
         print(f"[edge] Starting Phase 2 for session '{self.session_name}'...")
-        self._post("/api/cloud/phase2/start", {"session": self.session_name, "detector": use_detector})
+        result = self._post("/api/cloud/phase2/start", {"session": self.session_name, "detector": use_detector})
 
         self.camera = CameraStream() # tracking camera stream
         self.camera.connect()
-        self.camera._publish = self._make_publisher("tracking", self.camera)
+        self.camera._publish = self._make_publisher("tracking", self.camera, result["next_index"])
         self.camera.start_recording(Path("local_tmp_track"))
 
         if use_detector:
@@ -84,7 +105,8 @@ class EdgeClient:
 
     def stop_phase2(self):
         print("[edge] Stopping Phase 2...")
-        self.camera.stop_recording()
+        with self._upload_locks["tracking"]:
+            self.camera.stop_recording()
         if self.detector.recording:
             self.detector.stop_recording()
         self.camera.disconnect()
@@ -93,28 +115,31 @@ class EdgeClient:
         self._post("/api/cloud/phase2/stop")
         print("[edge] Phase 2 finished.")
 
-    def _make_publisher(self, stream_type, stream_obj):
-        index = 0
+    def _make_publisher(self, stream_type, stream_obj, next_index=1):
+        index = next_index - 1
+        lock = self._upload_locks[stream_type] = threading.Lock()
         def publish(frame, timestamp):
             nonlocal index
-            index += 1
-            # Encode frame as PNG bytes
-            ok, encoded = cv2.imencode(".png", frame)
-            if not ok:
-                return
-            files = {
-                "frame": (f"{index:06d}.png", encoded.tobytes(), "image/png")
-            }
-            data = {
-                "session": self.session_name,
-                "stream_type": stream_type,
-                "index": index,
-                "timestamp": timestamp
-            }
-            try:
-                requests.post(f"{self.server_url}/api/ingest/frame", data=data, files=files, timeout=5)
-            except Exception as exc:
-                print(f"[edge] Failed uploading frame {index}: {exc}")
+            with lock:
+                if not stream_obj.recording:
+                    return
+                index += 1
+                ok, encoded = cv2.imencode(".png", frame)
+                if not ok:
+                    print(f"[edge] Failed encoding {stream_type} frame {index}")
+                    return
+                files = {"frame": (f"{index:06d}.png", encoded.tobytes(), "image/png")}
+                data = {
+                    "session": self.session_name,
+                    "stream_type": stream_type,
+                    "index": index,
+                    "timestamp": timestamp
+                }
+                try:
+                    response = requests.post(f"{self.server_url}/api/ingest/frame", data=data, files=files, timeout=5)
+                    response.raise_for_status()
+                except requests.RequestException as exc:
+                    print(f"[edge] Failed uploading frame {index}: {exc}")
         return publish
 
     def _on_detector_measurement(self, result):
@@ -145,6 +170,7 @@ def main():
         client.start_phase1()
         input("Press Enter to stop Phase 1 and start processing...")
         client.stop_phase1()
+        client.wait_for_phase1()
 
         input("Press Enter to start Phase 2 (Tracking + Gamma)...")
         client.start_phase2(use_detector=not args.no_detector)

@@ -19,6 +19,7 @@ from pathlib import Path
 
 import numpy as np
 import psutil
+import cv2
 
 import live_config as config
 import settings  # All/settings.py (on the path through live_config)
@@ -376,6 +377,8 @@ class Controller:
         self.recording = []      # streams recording now
         self.jobs = []
         self.preview = {"camera": None, "us": None}
+        self.cloud_previews = {"camera": None, "us": None}
+        self.cloud_previews_lock = threading.Lock()
         self.scene = SceneReader()
         self.scene_lock = threading.Lock()
 
@@ -445,11 +448,24 @@ class Controller:
         frames_dir.mkdir(parents=True, exist_ok=True)
         timestamps_dir.mkdir(parents=True, exist_ok=True)
 
+        preview_name = (
+            "camera" if stream_type in ("mapping", "tracking") else "us"
+        )
+        decoded = cv2.imdecode(np.frombuffer(frame_bytes, dtype=np.uint8), cv2.IMREAD_UNCHANGED)
+        if decoded is None:
+            raise ValueError(f"Cannot decode uploaded {stream_type} frame {index}")
+        ok, encoded = cv2.imencode(".jpg", decoded, [cv2.IMWRITE_JPEG_QUALITY, 80])
+        if not ok:
+            raise RuntimeError(f"Cannot encode uploaded {stream_type} preview {index}")
         frame_path = frames_dir / f"{int(index):06d}.png"
         frame_path.write_bytes(frame_bytes)
+        with self.cloud_previews_lock:
+            self.cloud_previews[preview_name] = encoded.tobytes()
 
         timestamp_path = timestamps_dir / f"{int(index):06d}.csv"
-        timestamp_path.write_text(f"{float(timestamp):.6f}\n", encoding="utf-8")
+        temporary_path = timestamp_path.with_suffix(".csv.tmp")
+        temporary_path.write_text(f"{float(timestamp):.6f}\n", encoding="utf-8")
+        os.replace(temporary_path, timestamp_path)
 
     def ingest_detector(self, session_name, timestamp, counts, window_s):
         """Save a detector measurement received from an edge client."""
@@ -459,6 +475,73 @@ class Controller:
         
         from streams import write_measurement
         write_measurement(detector_dir, float(timestamp), counts, float(window_s))
+
+    def start_cloud_phase1(self, session_name):
+        with self.lock:
+            if self._busy() or any(state in ("recording", "processing") for state in self.phases.values()):
+                raise RuntimeError("Something is still recording or running")
+            session = session_path(session_name)
+            if session.exists():
+                raise RuntimeError(f"Session folder {session} already exists: choose a new one")
+            self._set_session(session_name)
+            with self.scene_lock:
+                self.scene.reset(session)
+            with self.cloud_previews_lock:
+                self.cloud_previews = {"camera": None, "us": None}
+            self._start_job(["mapping"])
+            self.phases.update({"1": "recording", "2": "idle"})
+            self.say("Cloud Phase 1 started: receiving mapping/us frames")
+
+    def stop_cloud_phase1(self):
+        with self.lock:
+            if self.phases["1"] != "recording":
+                raise RuntimeError("Phase 1 is not recording")
+            mark_finished(self.session / CAMERA_MAPPING_DIR)
+            mark_finished(self.session / US_FRAMES_DIR)
+            self.phases["1"] = "processing"
+            self.say("Cloud Phase 1: data finished, mapping finishes before attach_poses + reconstruct")
+            self._finish_in_background("1", [["attach_poses", "reconstruct"]])
+
+    def start_cloud_phase2(self, session_name):
+        with self.lock:
+            session = session_path(session_name)
+            if self._busy() or any(state in ("recording", "processing") for state in self.phases.values()):
+                raise RuntimeError("A phase is still recording or processing")
+            if self.session == session and self.phases["1"] in ("failed", "aborted"):
+                raise RuntimeError(f"Phase 1 {self.phases['1']}; inspect the session logs")
+            map_path = session / MAPPING_DIR / "map" / "global_map.npz"
+            if not map_path.is_file():
+                raise RuntimeError(f"No map of phase 1: {map_path}")
+            if self.session != session:
+                self.phases["1"] = "idle"
+            self._set_session(session_name)
+            tracking_dir = session / CAMERA_TRACKING_DIR
+            detector_dir = session / DETECTOR_DIR
+            for directory in (tracking_dir, detector_dir):
+                directory.mkdir(parents=True, exist_ok=True)
+                (directory / FINISHED_MARKER).unlink(missing_ok=True)
+            frames_dir = tracking_dir / "frames"
+            indices = [int(path.stem) for path in frames_dir.glob("*.png") if path.stem.isdigit()]
+            next_index = max(indices, default=0) + 1
+            with self.scene_lock:
+                self.scene.reset(session)
+                self.scene.mark_phase_start()
+            with self.cloud_previews_lock:
+                self.cloud_previews["camera"] = None
+            self._start_job(["tracking"])
+            self.phases["2"] = "recording"
+            self.say("Cloud Phase 2 started: receiving tracking/detector data")
+            return {"ok": True, "next_index": next_index}
+
+    def stop_cloud_phase2(self):
+        with self.lock:
+            if self.phases["2"] != "recording":
+                raise RuntimeError("Phase 2 is not recording")
+            mark_finished(self.session / DETECTOR_DIR)
+            mark_finished(self.session / CAMERA_TRACKING_DIR)
+            self.phases["2"] = "processing"
+            self.say("Cloud Phase 2: data finished")
+            self._finish_in_background("2", [])
 
     # ---------------------------------------------------------------- actions
     def connect(self):
@@ -676,5 +759,9 @@ class Controller:
             return self.scene.surfaces.get(class_id)
 
     def preview_jpeg(self, name):
+        with self.cloud_previews_lock:
+            remote = self.cloud_previews.get(name)
+        if remote is not None:
+            return remote
         stream = self.preview.get(name)
         return stream.preview_jpeg() if stream is not None else None

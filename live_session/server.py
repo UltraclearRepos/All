@@ -73,11 +73,11 @@ class DetectorIngest(BaseModel):
 def run_action(action, *arguments):
     """Controller action -> 409 with the message when it is refused or fails."""
     try:
-        action(*arguments)
+        result = action(*arguments)
     except Exception as exc:
         controller.say(f"error: {exc}")
         raise HTTPException(status_code=409, detail=str(exc))
-    return {"ok": True}
+    return result if result is not None else {"ok": True}
 
 
 @app.get("/")
@@ -144,47 +144,25 @@ def ingest_detector(data: DetectorIngest):
 @app.post("/api/cloud/phase1/start")
 def cloud_start_phase1(request: SessionRequest):
     """Start cloud side of phase 1: prepare folder and start mapping/segmenting orchestrator."""
-    with controller.lock:
-        session = controller._set_session(request.session)
-        controller._start_job(["mapping"])
-        controller.phases.update({"1": "recording", "2": "idle"})
-        controller.say(f"Cloud Phase 1 started: receiving mapping/us frames")
-    return {"ok": True}
+    return run_action(controller.start_cloud_phase1, request.session)
 
 
 @app.post("/api/cloud/phase1/stop")
 def cloud_stop_phase1():
     """Stop receiving phase 1 data and finish processing."""
-    with controller.lock:
-        controller.phases["1"] = "processing"
-        controller.say("Cloud Phase 1: data finished, running attach_poses + reconstruct")
-        controller._finish_in_background("1", [["attach_poses", "reconstruct"]])
-    return {"ok": True}
+    return run_action(controller.stop_cloud_phase1)
 
 
 @app.post("/api/cloud/phase2/start")
 def cloud_start_phase2(request: Phase2Request):
     """Start cloud side of phase 2: prepare tracking/gamma orchestrator."""
-    with controller.lock:
-        controller._set_session(request.session)
-        controller.scene.mark_phase_start()
-        controller._start_job(["tracking"])
-        controller.phases["2"] = "recording"
-        controller.say(f"Cloud Phase 2 started: receiving tracking/detector data")
-    return {"ok": True}
+    return run_action(controller.start_cloud_phase2, request.session)
 
 
 @app.post("/api/cloud/phase2/stop")
 def cloud_stop_phase2():
     """Stop receiving phase 2 data."""
-    with controller.lock:
-        from orchestrator_link import FINISHED_MARKER
-        (controller.session / "input/detector" / FINISHED_MARKER).touch()
-        (controller.session / "input/camera/tracking" / FINISHED_MARKER).touch()
-        controller.phases["2"] = "processing"
-        controller.say("Cloud Phase 2: data finished")
-        controller._finish_in_background("2", [])
-    return {"ok": True}
+    return run_action(controller.stop_cloud_phase2)
 
 
 # ------------------------------------------------------------------ local actions
