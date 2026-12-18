@@ -40,10 +40,10 @@ PROBE_AXES_IN_CAMERA = (
 )
 # Tilt of the camera relative to that mounting [deg], about the probe axes x, y, z in this order
 # (right-hand rule). A camera on the -z side tilted towards the probe: (positive angle, 0, 0).
-CAMERA_ROTATION_IN_PROBE_DEG = (0.0, 0.0, 0.0)
+CAMERA_ROTATION_IN_PROBE_DEG = (-45.0, 0.0, 0.0)
 # Lens centre relative to the middle of the probe bottom, in probe axes [mm] (above the skin:
 # y negative); independent of the tilt.
-CAMERA_POSITION_IN_PROBE_MM = (0.0, -12.0, -7.0)
+CAMERA_POSITION_IN_PROBE_MM = (0.0, -12.0, 7.0)
 
 # ==================================================================================================
 #  ULTRASOUND  (live app, segmentation, reconstruction)
@@ -51,6 +51,7 @@ CAMERA_POSITION_IN_PROBE_MM = (0.0, -12.0, -7.0)
 
 # --- Device ---------------------------------------------------------------------------------------
 # Telemed usgfw2 wrapper DLL (uclr_acquisition setup.json "usg_dll_path").
+# SET IT on every computer: the path of usgfw2wrapper.dll in the extracted research tools.
 USG_DLL_PATH = (
     r"D:\ncn\ultraclear\externalSoftware\Real-time Imaging for the Research"
     r"\usgfw2wrapper_C++_sources\x64\Release\usgfw2wrapper.dll"
@@ -59,7 +60,7 @@ US_DEPTH_MM = 70.0          # depth set on the scanner; pixel size = depth / 512
 
 # --- Segmentation ---------------------------------------------------------------------------------
 # Checkpoint in US_reconstruction/models/segmentation (not in git).
-SEGMENTATION_MODEL = "online_session_9_best-epoch=173.ckpt"
+SEGMENTATION_MODEL = "online_session_1_5_best-epoch=190.ckpt"
 SEGMENTATION_TASKS = ["thyroid", "nodule"]  # either or both; labels thyroid=1, nodule=2
 
 # ==================================================================================================
@@ -69,11 +70,8 @@ SEGMENTATION_TASKS = ["thyroid", "nodule"]  # either or both; labels thyroid=1, 
 # --- Device ---------------------------------------------------------------------------------------
 # Serial port of the Teensy (uclr_acquisition setup.json "detector_port").
 DETECTOR_PORT = "COM4"
+DETECTOR_BAUDRATE = 115200  # serial speed of the Teensy (gamma_test.py --baud)
 DETECTOR_WINDOW_S = 3.0     # measurement window proposed in the page [s]
-
-# --- Calibration and source -----------------------------------------------------------------------
-GAMMA_CALIBRATION = "cal_32mm_20261119.json"  # in gamma_reconstruction_Robin/cal
-GAMMA_ACTIVITY_BQ = 30000.0  # nominal activity of the source (estimator prior); None = no prior
 
 # --- Mount on the US probe ------------------------------------------------------------------------
 # Detector frame (config.json, Robin's drawing) in probe axes [mm]: p_probe = DETECTOR_IN_PROBE @

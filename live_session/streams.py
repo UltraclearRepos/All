@@ -27,6 +27,7 @@ import numpy as np
 from cv2_enumerate_cameras import enumerate_cameras
 
 import live_config as config
+import settings  # All/settings.py (on the path through live_config)
 from orchestrator_link import FINISHED_MARKER, FrameWriter, crop_us_sides, DETECTOR_COUNT
 
 
@@ -380,11 +381,11 @@ class DetectorStream:
         if self.connected:
             return
         import serial  # pyserial, only needed with the detector
-        self.serial = serial.Serial(config.DETECTOR_PORT, baudrate=config.DETECTOR_BAUDRATE, timeout=0)
+        self.serial = serial.Serial(settings.DETECTOR_PORT, baudrate=settings.DETECTOR_BAUDRATE, timeout=0)
         time.sleep(0.1)
         self.serial.reset_input_buffer()
         self.connected = True
-        print(f"[detector] connected on {config.DETECTOR_PORT}")
+        print(f"[detector] connected on {settings.DETECTOR_PORT}")
 
     def disconnect(self):
         self.stop_recording()

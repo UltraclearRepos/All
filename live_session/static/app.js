@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { PLYLoader } from "three/addons/loaders/PLYLoader.js";
+import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 
 // ------------------------------------------------------------------ helpers
 const $ = (id) => document.getElementById(id);
@@ -191,6 +192,30 @@ const camera = new THREE.PerspectiveCamera(45, 1, 1, 20000);
 camera.add(new THREE.DirectionalLight(0xffffff, 1.6));  // light from the viewer
 scene.add(camera, new THREE.HemisphereLight(0xffffff, 0x334155, 1.0));
 
+// Small linear probe in the probe frame [mm]: origin in the middle of the probe bottom, x along
+// the array (red marker on the +x side = right edge of the US image), y into the tissue (the
+// body is at negative y), z = x cross y.
+function createProbeModel() {
+  const model = new THREE.Group();
+  const body = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.55, metalness: 0.05 });
+  const head = new THREE.Mesh(new RoundedBoxGeometry(40, 14, 12, 3, 2), body);
+  head.position.y = -7;
+  const handle = new THREE.Mesh(new RoundedBoxGeometry(24, 60, 16, 3, 5), body);
+  handle.position.y = -14 - 30;
+  const face = new THREE.Mesh(  // transducer face, on the skin
+    new THREE.BoxGeometry(38, 0.8, 9),
+    new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.4 }),
+  );
+  face.position.y = -0.4;
+  const marker = new THREE.Mesh(
+    new THREE.SphereGeometry(2.2, 16, 12),
+    new THREE.MeshBasicMaterial({ color: 0xef4444 }),
+  );
+  marker.position.set(20, -7, 0);
+  model.add(head, handle, face, marker);
+  return model;
+}
+
 // world = map frame; in the probe-frame view its matrix is the inverse probe pose.
 const world = new THREE.Group();
 world.matrixAutoUpdate = false;
@@ -199,7 +224,7 @@ const surfaces = new THREE.Group();
 const probe = new THREE.Group();
 probe.matrixAutoUpdate = false;
 probe.visible = false;
-probe.add(new THREE.AxesHelper(25));  // x red, y (into tissue) green, z blue
+probe.add(createProbeModel());
 const trail = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.7 }));
 const earlierSources = new THREE.Group();
 const latestSource = new THREE.Group();
@@ -326,6 +351,15 @@ function renderSourceInfo(latest, count) {
     `counts [${latest.counts.join(", ")}] in ${latest.window_s} s`;
 }
 
+// Volumes of the US reconstruction (scanned and segmented part only).
+function renderVolumes(volumes) {
+  const lines = [];
+  if (volumes?.thyroid_with_nodules_ml != null) lines.push(`thyroid + nodules  ${volumes.thyroid_with_nodules_ml.toFixed(2)} ml`);
+  if (volumes?.nodules_ml != null) lines.push(`nodules            ${volumes.nodules_ml.toFixed(2)} ml`);
+  $("volumes").textContent = lines.join("\n");
+  $("volumes").hidden = !lines.length;
+}
+
 let scenePolling = false;
 async function pollScene() {
   if (scenePolling) return;
@@ -350,6 +384,7 @@ async function pollScene() {
     }
     view.poseInfo = data.pose;
     updateSources(data.sources);
+    renderVolumes(data.volumes);
     applyMode();
     if (!view.fitted && view.mode === "map" && contentBounds()) {
       view.fitted = true;

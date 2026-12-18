@@ -1,5 +1,5 @@
-"""Settings of the live session tool (server, streams). The devices (camera, US DLL, detector
-port, default window) come from All/settings.py."""
+"""Settings of the live session tool (server, streams). The devices (camera, US DLL) come from
+All/settings.py; the gamma detector settings are read there directly (settings.DETECTOR_*)."""
 
 import sys
 from pathlib import Path
@@ -20,11 +20,8 @@ CAMERA_FOCUS = settings.CAMERA_FOCUS
 USG_DLL_PATH = settings.USG_DLL_PATH
 USG_POLL_S = 0.03          # pause between two frames read from the DLL (as in uclr_acquisition)
 
-# Gamma detector (Teensy, uclr_acquisition setup.json "detector_port"). Needs pyserial.
-DETECTOR_PORT = settings.DETECTOR_PORT
-DETECTOR_BAUDRATE = 115200
-DETECTOR_WINDOW_S = settings.DETECTOR_WINDOW_S  # default window: while measuring (phase 2), one measurement per window
-TRACKING_FRESH_S = 2.0     # phase 2: tracking is OK (Measure enabled) while its newest pose is at most this old
+# Tracking state (phase 2): tracking is OK (Measure enabled) while its newest pose is at most this old.
+TRACKING_FRESH_S = 2.0
 
 # Server.
 SERVER_HOST = "127.0.0.1"
