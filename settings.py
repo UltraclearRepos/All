@@ -20,13 +20,13 @@ CAMERA_WIDTH = 640
 CAMERA_HEIGHT = 480
 CAMERA_FPS = 15             # as recorded by uclr_acquisition
 CAMERA_FOURCC = "MJPG"      # None = camera default
-CAMERA_FOCUS = 160          # manual focus value (autofocus off); None = leave the camera as it is
+CAMERA_FOCUS = 50          # manual focus value (autofocus off); None = leave the camera as it is
 
 # --- Calibration and map scale --------------------------------------------------------------------
 # Folder in IMU_Camera_Tracking/Camera/calibrations (calibrate_camera.py), calibrated at
 # CAMERA_WIDTH x CAMERA_HEIGHT and CAMERA_FOCUS.
-CAMERA_CALIBRATION = "NewCamera_640_480_450focus"
-ARUCO_SIZE_MM = 10.0        # side of the ArUco marker (scale of the map)
+CAMERA_CALIBRATION = "NewCamera_640_480_50focus"
+ARUCO_SIZE_MM = 20.0        # side of the ArUco marker (scale of the map)
 
 # --- Mount on the US probe (README: Camera mount) -------------------------------------------------
 # Probe axes: x along the array towards the right edge of the US image, y into the tissue,
@@ -40,10 +40,10 @@ PROBE_AXES_IN_CAMERA = (
 )
 # Tilt of the camera relative to that mounting [deg], about the probe axes x, y, z in this order
 # (right-hand rule). A camera on the -z side tilted towards the probe: (positive angle, 0, 0).
-CAMERA_ROTATION_IN_PROBE_DEG = (-45.0, 0.0, 0.0)
+CAMERA_ROTATION_IN_PROBE_DEG = (0.0, 0.0, 0.0)
 # Lens centre relative to the middle of the probe bottom, in probe axes [mm] (above the skin:
 # y negative); independent of the tilt.
-CAMERA_POSITION_IN_PROBE_MM = (0.0, -12.0, 7.0)
+CAMERA_POSITION_IN_PROBE_MM = (0.0, -10.0, 10.5)
 
 # ==================================================================================================
 #  ULTRASOUND  (live app, segmentation, reconstruction)
@@ -60,7 +60,7 @@ US_DEPTH_MM = 70.0          # depth set on the scanner; pixel size = depth / 512
 
 # --- Segmentation ---------------------------------------------------------------------------------
 # Checkpoint in US_reconstruction/models/segmentation (not in git).
-SEGMENTATION_MODEL = "online_session_1_5_best-epoch=190.ckpt"
+SEGMENTATION_MODEL = "best-epoch=173.ckpt"
 SEGMENTATION_TASKS = ["thyroid", "nodule"]  # either or both; labels thyroid=1, nodule=2
 
 # ==================================================================================================
