@@ -20,7 +20,7 @@ CAMERA_FOCUS = settings.CAMERA_FOCUS
 USG_DLL_PATH = settings.USG_DLL_PATH
 USG_POLL_S = 0.03          # pause between two frames read from the DLL (as in uclr_acquisition)
 
-# Tracking state (phase 2): tracking is OK (Measure enabled) while its newest pose is at most this old.
+# Tracking state (phase 2): tracking is OK while its newest pose is at most this old.
 TRACKING_FRESH_S = 2.0
 
 # Server.

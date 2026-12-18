@@ -91,7 +91,7 @@ function setBadge(element, state) {
 const TRACKING_HINTS = {
   starting: "tracking is loading: keep the probe still",
   searching: "looking for the probe: hold it over the mapped area",
-  tracking: "OK, measurements can be taken",
+  tracking: "OK, measurements are placed in the map",
   lost: "probe lost: move back over the mapped area",
   stalled: "no new pose",
 };
@@ -117,16 +117,14 @@ function render(status) {
   $("phase1Stop").disabled = ui.pending || phases["1"] !== "recording";
   $("phase2Start").disabled = busy;
   $("phase2Stop").disabled = ui.pending || phases["2"] !== "recording";
-  const trackingOk = Boolean(status.tracking && status.tracking.state === "tracking");
   const measuring = Boolean(detector && detector.measuring);
   const measure = $("measure");
   measure.textContent = measuring ? "Stop measure" : "Measure";
   measure.className = measuring ? "stop" : "primary";
   const replay = Boolean(detector && detector.replay);  // the recorded measurements play by themselves
   measure.disabled = replay || ui.pending ||
-    (!measuring && (phases["2"] !== "recording" || !(detector && detector.recording) || !trackingOk));
-  measure.title = replay ? "Replay: the recorded measurements play at their times"
-    : measuring || trackingOk ? "" : "Enabled while tracking is OK";
+    (!measuring && (phases["2"] !== "recording" || !(detector && detector.recording)));
+  measure.title = replay ? "Replay: the recorded measurements play at their times" : "";
   $("windowS").disabled = replay || measuring;
   $("measureResult").innerHTML = measureText(detector);
   renderTracking(status.tracking);

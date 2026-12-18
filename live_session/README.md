@@ -37,11 +37,12 @@ each at its recorded time, so gamma pairs them with the replayed poses as in the
   reconstruct_gamma always add to what is in their output folders).
 - Phase 2 shows the tracking state from the pose files of the run: `starting` (track_on_map is
   loading: keep the probe still), `searching`, `tracking` (newest pose valid and at most
-  `TRACKING_FRESH_S` old), `lost`, `stalled`. Measure starts only while `tracking` and then goes on
-  until Stop measure (or Stop phase 2; the unfinished last window is dropped). The detector
-  counts with one long START, as gamma_test.py, and the 500 ms reports are cut into windows. For
-  each measurement the page warns when gamma will skip it: no valid pose within `MAX_POSE_GAP_S`
-  (read from reconstruct_gamma.py) of the middle of the window. Phase 1 needs no waiting:
+  `TRACKING_FRESH_S` old), `lost`, `stalled`. Measure starts whatever the tracking state (a
+  measurement without a tracked pose is recorded but not placed; a replay on a faster computer can
+  place it) and goes on until Stop measure (or Stop phase 2; the unfinished last window is
+  dropped). The detector counts with one long START, as gamma_test.py, and the 500 ms reports
+  are cut into windows. For each measurement the page warns when gamma will skip it: no valid
+  pose within `MAX_POSE_GAP_S` (read from reconstruct_gamma.py) of the middle of the window. Phase 1 needs no waiting:
   mapping and segmentation take every frame, a slow start only delays them.
 - Devices: `All/settings.py` (camera name/size/FPS/focus, USG DLL, detector port, default window);
   server and stream settings: `live_config.py`.

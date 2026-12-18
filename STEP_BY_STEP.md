@@ -103,4 +103,7 @@ Set three values in `settings.py` (README: *Camera mount on the probe*):
 5. Set the window (default 3 s) and press **Measure**. Hold the probe still during each window
    and measure from several positions around the source. Each window gives one source in the
    3D view.
+   Measure also works while the tracking is not `tracking` (e.g. a slow laptop that cannot keep
+   up): everything is recorded, and a replay of the session on a faster computer places the
+   measurements.
 6. **Stop measure**, **Stop phase 2**. Results: `data/<session>/` (README: *How it works*).

@@ -529,9 +529,8 @@ class Controller:
             detector = self.devices.detector()
             if self.phases["2"] != "recording" or detector not in self.recording:
                 raise RuntimeError("Measurements are taken during phase 2 with the detector enabled")
-            tracking = self.tracking_status()["state"]
-            if tracking != "tracking":
-                raise RuntimeError(f"Tracking is not ready ({tracking}): measure once it shows 'tracking'")
+            # Not tied to the tracking state: measurements are recorded anyway, and gamma places
+            # each one whose pose is tracked (now, or later in a replay on a faster computer).
             detector.start_measuring(window_s, self._on_measurement)
             self.say(f"detector: measuring, one measurement every {window_s:g} s")
 
