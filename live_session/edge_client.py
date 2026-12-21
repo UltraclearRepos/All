@@ -7,6 +7,7 @@ Usage:
 """
 
 import argparse
+import os
 import sys
 import threading
 import time
@@ -29,33 +30,49 @@ class EdgeClient:
         self.detector = DetectorStream()
         self.active_stream = None
         self._upload_locks = {}
+        self._upload_errors = []
 
     def _post(self, endpoint, json_data=None, files=None):
         url = f"{self.server_url}{endpoint}"
         try:
-            response = requests.post(url, json=json_data, files=files, timeout=10)
-            if not response.ok:
-                raise RuntimeError(f"Server error {response.status_code}: {response.text}")
+            response = requests.post(url, json=json_data, files=files, timeout=10, headers=self._headers())
+            response.raise_for_status()
             return response.json()
         except requests.RequestException as exc:
             print(f"[edge] Request failed ({endpoint}): {exc}")
             raise
 
+    def _headers(self):
+        if not self.server_url.startswith("https://"):
+            raise RuntimeError("Edge credentials require an HTTPS server URL")
+        token = os.environ.get("ULTRACLEAR_EDGE_TOKEN")
+        if not token:
+            raise RuntimeError("ULTRACLEAR_EDGE_TOKEN is not configured")
+        return {"X-Edge-Token": token}
+
     def start_phase1(self):
         print(f"[edge] Starting Phase 1 for session '{self.session_name}'...")
-        self._post("/api/cloud/phase1/start", {"session": self.session_name})
-        
-        # Connect devices
-        self.camera.connect()
-        self.us.connect()
-
-        # Hook stream publishing to upload to cloud
-        self.camera._publish = self._make_publisher("mapping", self.camera)
-        self.us._publish = self._make_publisher("us", self.us)
-
-        # Start recording queues (dummy output dirs for local tracking)
-        self.camera.start_recording(Path("local_tmp_cam"))
-        self.us.start_recording(Path("local_tmp_us"))
+        self._upload_errors = []
+        started = False
+        try:
+            self.camera.error = None
+            self.us.error = None
+            self.camera.connect()
+            self.us.connect()
+            self._post("/api/cloud/phase1/start", {"session": self.session_name})
+            started = True
+            self.camera._publish = self._make_publisher("mapping", self.camera)
+            self.us._publish = self._make_publisher("us", self.us)
+            self.camera.start_recording(Path("local_tmp_cam"))
+            self.us.start_recording(Path("local_tmp_us"))
+        except Exception:
+            self.camera.disconnect()
+            self.us.disconnect()
+            if started:
+                self._post("/api/cloud/phase1/stop")
+                if self._upload_errors:
+                    raise RuntimeError(f"Some frames could not be uploaded: {self._upload_errors[0]}")
+            raise
         print("[edge] Phase 1 streaming active.")
 
     def stop_phase1(self):
@@ -67,12 +84,15 @@ class EdgeClient:
         self.camera.disconnect()
         self.us.disconnect()
         self._post("/api/cloud/phase1/stop")
+        for stream in (self.camera, self.us):
+            if stream.error:
+                self._upload_errors.append(f"{stream.name} capture stopped: {stream.error}")
         print("[edge] Phase 1 recording stopped; cloud processing continues.")
 
     def wait_for_phase1(self):
         print("[edge] Waiting for cloud Phase 1 processing...")
         while True:
-            response = requests.get(f"{self.server_url}/api/status", timeout=10)
+            response = requests.get(f"{self.server_url}/api/edge/status", timeout=10, headers=self._headers())
             response.raise_for_status()
             status = response.json()
             if (status["session_name"] != Path(self.session_name).as_posix()
@@ -126,7 +146,10 @@ class EdgeClient:
                 index += 1
                 ok, encoded = cv2.imencode(".png", frame)
                 if not ok:
-                    print(f"[edge] Failed encoding {stream_type} frame {index}")
+                    message = f"Failed encoding {stream_type} frame {index}"
+                    if not self._upload_errors:
+                        self._upload_errors.append(message)
+                        print(f"[edge] {message}")
                     return
                 files = {"frame": (f"{index:06d}.png", encoded.tobytes(), "image/png")}
                 data = {
@@ -136,10 +159,13 @@ class EdgeClient:
                     "timestamp": timestamp
                 }
                 try:
-                    response = requests.post(f"{self.server_url}/api/ingest/frame", data=data, files=files, timeout=5)
+                    response = requests.post(f"{self.server_url}/api/ingest/frame", data=data, files=files,
+                                             timeout=5, headers=self._headers())
                     response.raise_for_status()
                 except requests.RequestException as exc:
-                    print(f"[edge] Failed uploading frame {index}: {exc}")
+                    if not self._upload_errors:
+                        self._upload_errors.append(f"{stream_type} frame {index}: {exc}")
+                        print(f"[edge] Failed uploading frame {index}: {exc}")
         return publish
 
     def _on_detector_measurement(self, result):
@@ -150,10 +176,48 @@ class EdgeClient:
             "window_s": result["window_s"]
         }
         try:
-            requests.post(f"{self.server_url}/api/ingest/detector", json=data, timeout=5)
+            response = requests.post(f"{self.server_url}/api/ingest/detector", json=data, timeout=5,
+                                     headers=self._headers())
+            response.raise_for_status()
         except Exception as exc:
             print(f"[edge] Failed uploading detector measurement: {exc}")
         return result
+
+    def run_remote(self):
+        if not self.server_url.startswith("https://"):
+            raise ValueError("Remote control requires an HTTPS server URL")
+        self._headers()
+        completed = {}
+        print("[edge] Waiting for recording commands from cloud.")
+        while True:
+            try:
+                response = requests.get(f"{self.server_url}/api/edge/command", headers=self._headers(), timeout=10)
+                response.raise_for_status()
+                command = response.json()["command"]
+                if command:
+                    command_id = command["id"]
+                    if command_id not in completed:
+                        error = None
+                        try:
+                            if command["action"] == "start":
+                                self._post("/api/edge/prepare", {"id": command_id})
+                                self.session_name = command["session"]
+                                self.start_phase1()
+                            elif command["action"] == "stop":
+                                if self.session_name != command["session"]:
+                                    raise RuntimeError("Stop command does not match the edge session")
+                                self.stop_phase1()
+                            else:
+                                raise ValueError(f"Unknown command: {command['action']}")
+                        except Exception as exc:
+                            error = f"{type(exc).__name__}: {exc}"
+                            print(f"[edge] {error}")
+                        completed[command_id] = error
+                    self._post("/api/edge/complete", {"id": command_id, "error": completed[command_id]})
+                    completed = {command_id: completed[command_id]}
+            except requests.RequestException as exc:
+                print(f"[edge] Cloud connection failed: {exc}")
+            time.sleep(1)
 
 
 def main():
@@ -161,9 +225,16 @@ def main():
     parser.add_argument("--server", required=True, help="Cloud server URL, e.g. http://192.168.1.50:5050")
     parser.add_argument("--session", default=config.DEFAULT_SESSION, help="Session name in cloud data directory")
     parser.add_argument("--no-detector", action="store_true", help="Disable gamma detector in phase 2")
+    parser.add_argument("--remote-control", action="store_true", help="Wait for browser recording commands")
     args = parser.parse_args()
 
     client = EdgeClient(args.server, args.session)
+    if args.remote_control:
+        try:
+            client.run_remote()
+        except KeyboardInterrupt:
+            print("\n[edge] Interrupted by user.")
+        return
     print("Edge client ready. Press Ctrl+C to stop.")
     try:
         # Example interactive workflow or manual orchestration

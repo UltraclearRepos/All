@@ -10,6 +10,8 @@ The session folder (in All/data, e.g. online/session_1) is created when a phase 
 
 import json
 import os
+import re
+import shutil
 import tempfile
 import threading
 import time
@@ -416,18 +418,52 @@ class Controller:
     def _finish_in_background(self, phase, jobs_after):
         """Wait for the job of the phase; then run the given stages one job after another."""
         phase_job = self.jobs[-1]
+        phase_session = self.session
 
         def run():
             ok = phase_job.wait()
             for stages in jobs_after:
                 if not ok:
                     break
-                ok = self._start_job(stages).wait()
+                with self.lock:
+                    if self.session != phase_session or self.phases[phase] != "processing":
+                        break
+                    next_job = self._start_job(stages)
+                ok = next_job.wait()
             with self.lock:
-                if self.phases[phase] == "processing":
+                if self.session == phase_session and self.phases[phase] == "processing":
                     self.phases[phase] = "done" if ok else "failed"
             self.say(f"phase {phase}: {self.phases[phase]}")
         threading.Thread(target=run, daemon=True).start()
+
+    def discard_web_session(self, name):
+        """Stop processing and remove only the currently owned web recording."""
+        if not re.fullmatch(r"online/web/[0-9a-f]{32}", name):
+            raise ValueError("Invalid web recording session")
+        session = session_path(name)
+        if session.parent != (DATA_DIR / "online" / "web").resolve():
+            raise ValueError("Web session resolves outside its designated directory")
+        with self.lock:
+            if self.session is None and not session.exists():
+                return
+            if self.session != session:
+                raise RuntimeError("The recording is no longer the active cloud session")
+            self.abort()
+            jobs = list(self.jobs)
+        for job in jobs:
+            job.wait()
+        with self.lock:
+            if self.session != session:
+                raise RuntimeError("The active cloud session changed during cleanup")
+            if session.exists():
+                shutil.rmtree(session)
+            self.session = None
+            self.online = None
+            self.phases = {"1": "idle", "2": "idle"}
+            with self.scene_lock:
+                self.scene.reset(None)
+            with self.cloud_previews_lock:
+                self.cloud_previews = {"camera": None, "us": None}
 
     # ---------------------------------------------------------------- remote ingestion
     def ingest_frame(self, session_name, stream_type, index, timestamp, frame_bytes):

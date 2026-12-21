@@ -46,6 +46,7 @@ class CloudPhaseTests(unittest.TestCase):
         self.patches = [
             patch.object(controller_module, "DATA_DIR", Path(self.temp.name)),
             patch.object(controller_module, "OnlineSession", FakeOnlineSession),
+            patch.object(server, "verify_edge"),
         ]
         for item in self.patches:
             item.start()
@@ -133,6 +134,25 @@ class CloudPhaseTests(unittest.TestCase):
             server.cloud_start_phase1(server.SessionRequest(session="existing"))
         self.assertEqual(error.exception.status_code, 409)
 
+    def test_record_again_removes_only_active_web_session(self):
+        name = "online/web/" + "a" * 32
+        self.controller.start_cloud_phase1(name)
+        self.controller.stop_cloud_phase1()
+        session = Path(self.temp.name) / name
+        unrelated = Path(self.temp.name) / "online/other"
+        unrelated.mkdir(parents=True)
+        worker = threading.Thread(target=self.controller.discard_web_session, args=(name,))
+        worker.start()
+        self.wait_for_state("1", "aborted")
+        self.mapping_done.set()
+        worker.join(timeout=5)
+        self.assertFalse(worker.is_alive())
+        self.assertFalse(session.exists())
+        self.assertTrue(unrelated.is_dir())
+        self.assertNotIn("reconstruct", self.stages)
+        with self.assertRaises(ValueError):
+            self.controller.discard_web_session("online/other")
+
     def test_ingested_camera_frame_replaces_cloud_preview(self):
         frame = np.zeros((12, 16, 3), dtype=np.uint8)
         frame[:, :, 1] = 200
@@ -185,10 +205,15 @@ class CloudPhaseTests(unittest.TestCase):
 
 
 class EdgePhaseTests(unittest.TestCase):
+    def setUp(self):
+        self.env_patch = patch.dict("os.environ", {"ULTRACLEAR_EDGE_TOKEN": "test-token"})
+        self.env_patch.start()
+        self.addCleanup(self.env_patch.stop)
+
     @patch.object(edge_client.time, "sleep")
     @patch.object(edge_client.requests, "get")
     def test_waits_until_cloud_finishes(self, get, sleep):
-        client = edge_client.EdgeClient("http://cloud", "online/test")
+        client = edge_client.EdgeClient("https://cloud", "online/test")
         responses = []
         for phase in ("processing", "done"):
             response = Mock()
@@ -209,13 +234,13 @@ class EdgePhaseTests(unittest.TestCase):
             "session_name": "online/test", "session": "/data/online/test",
             "phases": {"1": "failed"},
         }
-        client = edge_client.EdgeClient("http://cloud", "online/test")
+        client = edge_client.EdgeClient("https://cloud", "online/test")
         with self.assertRaisesRegex(RuntimeError, "Phase 1 is failed"):
             client.wait_for_phase1()
 
     @patch.object(edge_client.requests, "post")
     def test_publisher_stops_with_recording_and_resumes_at_cloud_index(self, post):
-        client = edge_client.EdgeClient("http://cloud", "online/test")
+        client = edge_client.EdgeClient("https://cloud", "online/test")
         stream = Mock(recording=False)
         publish = client._make_publisher("tracking", stream, next_index=8)
         frame = np.zeros((2, 2, 3), dtype=np.uint8)
@@ -230,13 +255,14 @@ class EdgePhaseTests(unittest.TestCase):
 
     @patch.object(edge_client.requests, "post")
     def test_phase1_stop_waits_for_inflight_upload(self, post):
-        client = edge_client.EdgeClient("http://cloud", "online/test")
+        client = edge_client.EdgeClient("https://cloud", "online/test")
         started = threading.Event()
         release = threading.Event()
         stopped = threading.Event()
 
         class Stream:
             recording = True
+            error = None
 
             def stop_recording(self):
                 self.recording = False

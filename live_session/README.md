@@ -60,3 +60,43 @@ session folder. On restarting phase 2, the edge continues numbering after existi
 
 Mapping and US reconstruction select CUDA when available and otherwise run on CPU, including
 segmentation postprocessing. CPU processing can take considerably longer.
+
+## Web-controlled recording
+
+The production web UI controls one edge client. Start begins cloud phase 1 and shows its
+camera stream; Stop finishes input and makes a seekable camera MP4. Record Again stops any
+remaining phase 1 processing and deletes that web recording's data before starting a new
+session. Save & Process waits for phase 1; the 3D view and phase 2 are not started by this
+button yet. Recording files are under `data/online/web/`.
+
+Before deploying, configure these environment variables without committing their values:
+
+- Set a strong random `ULTRACLEAR_AUTH_SECRET` in the environment used to start the
+  web authentication backend (`server/docker-compose.yaml`). Changing it invalidates
+  existing login tokens; users must log in again.
+- Set a different strong random `ULTRACLEAR_EDGE_TOKEN` in the cloud Compose environment
+  and on the edge machine. These values must match.
+- The cloud Compose configuration verifies users at `ULTRACLEAR_AUTH_VERIFY_URL`
+  (default `https://my-demo-app.local/api/auth/verify`) using the certificate at
+  `ULTRACLEAR_AUTH_CA_FILE` (default `../app/certs/cert.pem`). The URL's hostname must
+  match the certificate and resolve from the cloud container. The included
+  `my-demo-app.local` host-gateway mapping matches the default certificate.
+
+Rebuild the cloud image once for FFmpeg (`docker compose build cloud-server`); source code
+is bind-mounted, so later code edits do not require a rebuild. Restart the authentication
+backend, cloud service and production web service with their respective Compose files and
+configured environments. Cloud port 5050 is loopback-only; nginx exposes only the
+authenticated recording API and token-protected edge routes.
+
+On the edge machine, trust the HTTPS certificate (for a private CA set
+`REQUESTS_CA_BUNDLE` to its certificate file), configure `ULTRACLEAR_EDGE_TOKEN`, and run:
+
+```bash
+python live_session/edge_client.py --server https://my-demo-app.local/edge --remote-control
+```
+
+The hostname must resolve to the cloud host and match its TLS certificate. The edge must
+remain connected during recording. Upload or capture failures are reported rather than
+silently treated as successful recordings. Control state is currently held in cloud
+memory: do not restart the cloud service during a recording; a restart loses the active
+web session association and requires an operator to recover or clean up that session.

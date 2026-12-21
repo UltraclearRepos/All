@@ -17,6 +17,8 @@ Then open http://127.0.0.1:5050 (opened automatically).
 
 import argparse
 import asyncio
+import hmac
+import os
 import sys
 import threading
 import webbrowser
@@ -24,7 +26,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import uvicorn
-from fastapi import FastAPI, HTTPException, Form, File, UploadFile
+from fastapi import FastAPI, HTTPException, Form, File, UploadFile, Header, Cookie
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -33,11 +35,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import live_config as config  # noqa: E402
 from controller import Controller, session_path  # noqa: E402
+from recording_control import RecordingControl  # noqa: E402
+from recording_video import build_camera_video  # noqa: E402
+import requests  # noqa: E402
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 PREVIEW_INTERVAL_S = 1 / 15
 
 controller: Controller = None  # created in main()
+recording_control = RecordingControl()
 
 
 @asynccontextmanager
@@ -68,6 +74,46 @@ class DetectorIngest(BaseModel):
     timestamp: float
     counts: list[int]
     window_s: float
+
+
+class RecordingCommand(BaseModel):
+    action: str
+
+
+class EdgeResult(BaseModel):
+    id: str
+    error: str | None = None
+
+
+def verify_edge(token: str = Header(default="", alias="X-Edge-Token")):
+    expected = os.environ.get("ULTRACLEAR_EDGE_TOKEN")
+    if not expected:
+        raise HTTPException(status_code=503, detail="Edge token is not configured")
+    if not hmac.compare_digest(token.encode(), expected.encode()):
+        raise HTTPException(status_code=401, detail="Invalid edge credentials")
+
+
+def verify_user(authorization: str = Header(default="")):
+    url = os.environ.get("ULTRACLEAR_AUTH_VERIFY_URL")
+    if not url or not url.startswith("https://"):
+        raise HTTPException(status_code=503, detail="HTTPS user authentication is not configured")
+    if not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Login required")
+    try:
+        response = requests.get(
+            url, headers={"Authorization": authorization}, timeout=5,
+            verify=os.environ.get("ULTRACLEAR_AUTH_CA_BUNDLE") or True,
+        )
+    except requests.RequestException as exc:
+        raise HTTPException(status_code=503, detail="User authentication service unavailable") from exc
+    if response.status_code in (401, 403):
+        raise HTTPException(status_code=401, detail="Login expired or invalid")
+    if not response.ok:
+        raise HTTPException(status_code=503, detail="User authentication service failed")
+    data = response.json()
+    if not isinstance(data.get("username"), str) or not data["username"]:
+        raise HTTPException(status_code=503, detail="Invalid authentication service response")
+    return data["username"]
 
 
 def run_action(action, *arguments):
@@ -126,15 +172,18 @@ async def ingest_frame(
     stream_type: str = Form(...),
     index: int = Form(...),
     timestamp: float = Form(...),
-    frame: UploadFile = File(...)
+    frame: UploadFile = File(...),
+    x_edge_token: str = Header(default="", alias="X-Edge-Token"),
 ):
+    verify_edge(x_edge_token)
     frame_bytes = await frame.read()
     controller.ingest_frame(session, stream_type, index, timestamp, frame_bytes)
     return {"ok": True}
 
 
 @app.post("/api/ingest/detector")
-def ingest_detector(data: DetectorIngest):
+def ingest_detector(data: DetectorIngest, x_edge_token: str = Header(default="", alias="X-Edge-Token")):
+    verify_edge(x_edge_token)
     controller.ingest_detector(data.session, data.timestamp, data.counts, data.window_s)
     return {"ok": True}
 
@@ -142,27 +191,138 @@ def ingest_detector(data: DetectorIngest):
 # ------------------------------------------------------------------ cloud orchestration
 # These endpoints are called by the edge client to start processing on the cloud server
 @app.post("/api/cloud/phase1/start")
-def cloud_start_phase1(request: SessionRequest):
+def cloud_start_phase1(request: SessionRequest, x_edge_token: str = Header(default="", alias="X-Edge-Token")):
     """Start cloud side of phase 1: prepare folder and start mapping/segmenting orchestrator."""
+    verify_edge(x_edge_token)
     return run_action(controller.start_cloud_phase1, request.session)
 
 
 @app.post("/api/cloud/phase1/stop")
-def cloud_stop_phase1():
+def cloud_stop_phase1(x_edge_token: str = Header(default="", alias="X-Edge-Token")):
     """Stop receiving phase 1 data and finish processing."""
+    verify_edge(x_edge_token)
     return run_action(controller.stop_cloud_phase1)
 
 
 @app.post("/api/cloud/phase2/start")
-def cloud_start_phase2(request: Phase2Request):
+def cloud_start_phase2(request: Phase2Request, x_edge_token: str = Header(default="", alias="X-Edge-Token")):
     """Start cloud side of phase 2: prepare tracking/gamma orchestrator."""
+    verify_edge(x_edge_token)
     return run_action(controller.start_cloud_phase2, request.session)
 
 
 @app.post("/api/cloud/phase2/stop")
-def cloud_stop_phase2():
+def cloud_stop_phase2(x_edge_token: str = Header(default="", alias="X-Edge-Token")):
     """Stop receiving phase 2 data."""
+    verify_edge(x_edge_token)
     return run_action(controller.stop_cloud_phase2)
+
+
+@app.post("/api/recording/command")
+def recording_command(request: RecordingCommand, authorization: str = Header(default="")):
+    owner = verify_user(authorization)
+    if request.action not in ("start", "stop"):
+        raise HTTPException(status_code=422, detail="Unknown recording command")
+    return run_action(recording_control.submit, owner, request.action)
+
+
+@app.get("/api/recording/status")
+def recording_status(authorization: str = Header(default="")):
+    owner = verify_user(authorization)
+    status = run_action(recording_control.snapshot, owner)
+    status["phase1"] = controller.phases["1"] if (
+        status["session"] and session_path(status["session"]) == controller.session
+    ) else "idle"
+    return status
+
+
+@app.get("/api/recording/video")
+def recording_video(recording_ticket: str = Cookie(default="")):
+    status = run_action(recording_control.snapshot, media_owner(recording_ticket))
+    if status["state"] not in ("preview", "done") or not status["session"]:
+        raise HTTPException(status_code=409, detail="Recording video is not ready")
+    path = session_path(status["session"]) / "camera_recording.mp4"
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Recording video is missing")
+    return FileResponse(path, media_type="video/mp4", filename="camera_recording.mp4",
+                        content_disposition_type="inline", headers={"Cache-Control": "no-store"})
+
+
+def media_owner(ticket):
+    try:
+        return recording_control.ticket_owner(ticket)
+    except ValueError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+
+
+@app.post("/api/recording/ticket")
+def recording_ticket(authorization: str = Header(default="")):
+    owner = verify_user(authorization)
+    run_action(recording_control.snapshot, owner)
+    response = Response(status_code=204)
+    response.set_cookie("recording_ticket", recording_control.issue_ticket(owner),
+                        max_age=300, path="/cloud/api/recording",
+                        secure=True, httponly=True, samesite="strict")
+    return response
+
+
+@app.get("/api/recording/preview")
+async def recording_preview(recording_ticket: str = Cookie(default="")):
+    owner = media_owner(recording_ticket)
+    run_action(recording_control.snapshot, owner)
+    return await preview("camera")
+
+
+@app.get("/api/edge/command")
+def edge_command(x_edge_token: str = Header(default="", alias="X-Edge-Token")):
+    verify_edge(x_edge_token)
+    return {"command": recording_control.poll()}
+
+
+@app.get("/api/edge/status")
+def edge_status(x_edge_token: str = Header(default="", alias="X-Edge-Token")):
+    verify_edge(x_edge_token)
+    return controller.status()
+
+
+@app.post("/api/edge/prepare")
+def edge_prepare(result: EdgeResult, x_edge_token: str = Header(default="", alias="X-Edge-Token")):
+    verify_edge(x_edge_token)
+    with recording_control.lock:
+        command = recording_control.command
+        if not command or command["id"] != result.id or command["action"] != "start":
+            raise HTTPException(status_code=409, detail="Unknown start command")
+        if command["prepared"]:
+            return {"ok": True}
+        previous = command["previous_session"]
+        if previous:
+            run_action(controller.discard_web_session, previous)
+        command["prepared"] = True
+    return {"ok": True}
+
+
+@app.post("/api/edge/complete")
+def edge_complete(result: EdgeResult, x_edge_token: str = Header(default="", alias="X-Edge-Token")):
+    verify_edge(x_edge_token)
+    try:
+        command = recording_control.accept(result.id)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if command is None:
+        return {"ok": True}
+
+    def finish():
+        error = result.error
+        if not error and command["action"] == "stop":
+            try:
+                build_camera_video(session_path(command["session"]))
+            except (OSError, RuntimeError, ValueError) as exc:
+                error = str(exc)
+                controller.say(f"camera video: {error}")
+        recording_control.complete(command["id"], error)
+
+    threading.Thread(target=finish, daemon=True).start()
+    return {"ok": True}
 
 
 # ------------------------------------------------------------------ local actions
