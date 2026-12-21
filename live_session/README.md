@@ -71,16 +71,22 @@ button yet. Recording files are under `data/online/web/`.
 
 Before deploying, configure these environment variables without committing their values:
 
-- Set a strong random `ULTRACLEAR_AUTH_SECRET` in the environment used to start the
-  web authentication backend (`server/docker-compose.yaml`). Changing it invalidates
-  existing login tokens; users must log in again.
+- Set a strong random `ULTRACLEAR_AUTH_SECRET` in
+  `~/.config/ultraclear/auth.env` for the web authentication backend
+  (`server/docker-compose.yaml`), and restrict the file's permissions. Changing
+  it invalidates existing login tokens; users must log in again.
 - Set a different strong random `ULTRACLEAR_EDGE_TOKEN` in the cloud Compose environment
   and on the edge machine. These values must match.
 - The cloud Compose configuration verifies users at `ULTRACLEAR_AUTH_VERIFY_URL`
-  (default `https://my-demo-app.local/api/auth/verify`) using the certificate at
-  `ULTRACLEAR_AUTH_CA_FILE` (default `../app/certs/cert.pem`). The URL's hostname must
-  match the certificate and resolve from the cloud container. The included
-  `my-demo-app.local` host-gateway mapping matches the default certificate.
+  (default `https://my-demo-app.local:8000/auth/verify`) using the certificate at
+  `ULTRACLEAR_AUTH_CA_FILE` (default `~/.config/ultraclear/internal-tls/cert.pem`).
+  The URL's hostname must match the certificate and resolve from the cloud
+  container. The included `my-demo-app.local` host-gateway mapping resolves to
+  the authentication backend on the Docker host. Old values of
+  `ULTRACLEAR_AUTH_VERIFY_URL` or `ULTRACLEAR_AUTH_CA_FILE` in the shell or
+  Compose `.env` override these defaults and can break authentication after a
+  deployment change; update or remove obsolete overrides before recreating
+  the container.
 
 Rebuild the cloud image once for FFmpeg (`docker compose build cloud-server`); source code
 is bind-mounted, so later code edits do not require a rebuild. Restart the authentication
@@ -88,15 +94,21 @@ backend, cloud service and production web service with their respective Compose 
 configured environments. Cloud port 5050 is loopback-only; nginx exposes only the
 authenticated recording API and token-protected edge routes.
 
-On the edge machine, trust the HTTPS certificate (for a private CA set
-`REQUESTS_CA_BUNDLE` to its certificate file), configure `ULTRACLEAR_EDGE_TOKEN`, and run:
+On the edge machine, configure `ULTRACLEAR_EDGE_TOKEN` and run:
 
 ```bash
-python live_session/edge_client.py --server https://my-demo-app.local/edge --remote-control
+python live_session/edge_client.py --server https://134.149.96.1/edge --remote-control
 ```
 
-The hostname must resolve to the cloud host and match its TLS certificate. The edge must
-remain connected during recording. Upload or capture failures are reported rather than
-silently treated as successful recordings. Control state is currently held in cloud
+For a different deployment, the server address must match its TLS certificate; if it uses
+a private CA, set `REQUESTS_CA_BUNDLE` to that CA's certificate. The edge must
+remain connected during recording. Frames are temporarily buffered on the edge machine's
+disk and uploaded in order, independently of capture. Stop waits for queued uploads;
+the edge therefore needs enough free temporary disk space when the connection is slow.
+Successfully uploaded frames are removed from the temporary directory; an unexpected
+edge process termination may leave temporary files that must be removed securely.
+Capture, disk and upload errors are reported rather than treated as successful recordings.
+Each video request is tied to its recording session so that a previous recording cannot
+be reused after Record Again. Control state is currently held in cloud
 memory: do not restart the cloud service during a recording; a restart loses the active
 web session association and requires an operator to recover or clean up that session.

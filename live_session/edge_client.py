@@ -9,16 +9,73 @@ Usage:
 import argparse
 import os
 import sys
+import tempfile
 import threading
 import time
 import requests
-import cv2
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import live_config as config
 from streams import CameraStream, USGStream, DetectorStream
+
+
+class FrameUploader:
+    def __init__(self, client, stream_type, directory, session_name, next_index):
+        self.client = client
+        self.stream_type = stream_type
+        self.directory = directory
+        self.session_name = session_name
+        self.next_index = next_index
+        self.done = threading.Event()
+        self.error = None
+        self.thread = threading.Thread(target=self._run, name=f"{stream_type}-uploader", daemon=True)
+
+    def start(self):
+        self.thread.start()
+
+    def finish(self):
+        self.done.set()
+        self.thread.join()
+        return self.error
+
+    def _run(self):
+        index = 0
+        completed = False
+        try:
+            with requests.Session() as transport:
+                while True:
+                    name = f"{index:06d}"
+                    timestamp_path = self.directory / "timestamps" / f"{name}.csv"
+                    if not timestamp_path.is_file():
+                        if self.done.is_set():
+                            completed = True
+                            return
+                        self.done.wait(0.05)
+                        continue
+                    frame_path = self.directory / "frames" / f"{name}.png"
+                    data = {
+                        "session": self.session_name,
+                        "stream_type": self.stream_type,
+                        "index": self.next_index + index,
+                        "timestamp": float(timestamp_path.read_text(encoding="utf-8").strip()),
+                    }
+                    files = {"frame": (f"{data['index']:06d}.png", frame_path.read_bytes(), "image/png")}
+                    response = transport.post(
+                        f"{self.client.server_url}/api/ingest/frame", data=data, files=files,
+                        timeout=5, headers=self.client._headers(),
+                    )
+                    response.raise_for_status()
+                    timestamp_path.unlink()
+                    frame_path.unlink()
+                    index += 1
+        except (OSError, ValueError, RuntimeError, requests.RequestException) as exc:
+            self.error = f"{self.stream_type} frame {self.next_index + index}: {type(exc).__name__}: {exc}"
+            print(f"[edge] Failed uploading {self.error}")
+        finally:
+            if not completed and self.error is None:
+                self.error = f"{self.stream_type} uploader stopped unexpectedly"
 
 
 class EdgeClient:
@@ -29,8 +86,8 @@ class EdgeClient:
         self.us = USGStream()
         self.detector = DetectorStream()
         self.active_stream = None
-        self._upload_locks = {}
-        self._upload_errors = []
+        self._spool = None
+        self._uploaders = {}
 
     def _post(self, endpoint, json_data=None, files=None):
         url = f"{self.server_url}{endpoint}"
@@ -52,41 +109,39 @@ class EdgeClient:
 
     def start_phase1(self):
         print(f"[edge] Starting Phase 1 for session '{self.session_name}'...")
-        self._upload_errors = []
         started = False
         try:
+            self._spool = tempfile.TemporaryDirectory(prefix="ultraclear-frames-")
             self.camera.error = None
             self.us.error = None
             self.camera.connect()
             self.us.connect()
             self._post("/api/cloud/phase1/start", {"session": self.session_name})
             started = True
-            self.camera._publish = self._make_publisher("mapping", self.camera)
-            self.us._publish = self._make_publisher("us", self.us)
-            self.camera.start_recording(Path("local_tmp_cam"))
-            self.us.start_recording(Path("local_tmp_us"))
+            self._start_frame_upload("mapping", self.camera)
+            self._start_frame_upload("us", self.us)
         except Exception:
             self.camera.disconnect()
             self.us.disconnect()
+            self._finish_frame_uploads()
             if started:
                 self._post("/api/cloud/phase1/stop")
-                if self._upload_errors:
-                    raise RuntimeError(f"Some frames could not be uploaded: {self._upload_errors[0]}")
             raise
         print("[edge] Phase 1 streaming active.")
 
     def stop_phase1(self):
         print("[edge] Stopping Phase 1...")
-        with self._upload_locks["mapping"]:
-            self.camera.stop_recording()
-        with self._upload_locks["us"]:
-            self.us.stop_recording()
+        self.camera.stop_recording()
+        self.us.stop_recording()
         self.camera.disconnect()
         self.us.disconnect()
+        errors = self._finish_frame_uploads()
         self._post("/api/cloud/phase1/stop")
         for stream in (self.camera, self.us):
             if stream.error:
-                self._upload_errors.append(f"{stream.name} capture stopped: {stream.error}")
+                errors.append(f"{stream.name} capture stopped: {stream.error}")
+        if errors:
+            raise RuntimeError(f"Some frames could not be captured or uploaded: {errors[0]}")
         print("[edge] Phase 1 recording stopped; cloud processing continues.")
 
     def wait_for_phase1(self):
@@ -111,9 +166,9 @@ class EdgeClient:
         result = self._post("/api/cloud/phase2/start", {"session": self.session_name, "detector": use_detector})
 
         self.camera = CameraStream() # tracking camera stream
+        self._spool = tempfile.TemporaryDirectory(prefix="ultraclear-frames-")
         self.camera.connect()
-        self.camera._publish = self._make_publisher("tracking", self.camera, result["next_index"])
-        self.camera.start_recording(Path("local_tmp_track"))
+        self._start_frame_upload("tracking", self.camera, result["next_index"])
 
         if use_detector:
             self.detector.connect()
@@ -125,48 +180,38 @@ class EdgeClient:
 
     def stop_phase2(self):
         print("[edge] Stopping Phase 2...")
-        with self._upload_locks["tracking"]:
-            self.camera.stop_recording()
+        self.camera.stop_recording()
         if self.detector.recording:
             self.detector.stop_recording()
         self.camera.disconnect()
         if self.detector.connected:
             self.detector.disconnect()
+        errors = self._finish_frame_uploads()
         self._post("/api/cloud/phase2/stop")
+        if self.camera.error:
+            errors.append(f"{self.camera.name} capture stopped: {self.camera.error}")
+        if errors:
+            raise RuntimeError(f"Some frames could not be captured or uploaded: {errors[0]}")
         print("[edge] Phase 2 finished.")
 
-    def _make_publisher(self, stream_type, stream_obj, next_index=1):
-        index = next_index - 1
-        lock = self._upload_locks[stream_type] = threading.Lock()
-        def publish(frame, timestamp):
-            nonlocal index
-            with lock:
-                if not stream_obj.recording:
-                    return
-                index += 1
-                ok, encoded = cv2.imencode(".png", frame)
-                if not ok:
-                    message = f"Failed encoding {stream_type} frame {index}"
-                    if not self._upload_errors:
-                        self._upload_errors.append(message)
-                        print(f"[edge] {message}")
-                    return
-                files = {"frame": (f"{index:06d}.png", encoded.tobytes(), "image/png")}
-                data = {
-                    "session": self.session_name,
-                    "stream_type": stream_type,
-                    "index": index,
-                    "timestamp": timestamp
-                }
-                try:
-                    response = requests.post(f"{self.server_url}/api/ingest/frame", data=data, files=files,
-                                             timeout=5, headers=self._headers())
-                    response.raise_for_status()
-                except requests.RequestException as exc:
-                    if not self._upload_errors:
-                        self._upload_errors.append(f"{stream_type} frame {index}: {exc}")
-                        print(f"[edge] Failed uploading frame {index}: {exc}")
-        return publish
+    def _start_frame_upload(self, stream_type, stream, next_index=1):
+        directory = Path(self._spool.name) / stream_type
+        stream.start_recording(directory)
+        uploader = FrameUploader(self, stream_type, directory, self.session_name, next_index)
+        self._uploaders[stream_type] = uploader
+        uploader.start()
+
+    def _finish_frame_uploads(self):
+        errors = []
+        for uploader in self._uploaders.values():
+            error = uploader.finish()
+            if error:
+                errors.append(error)
+        self._uploaders.clear()
+        if self._spool is not None:
+            self._spool.cleanup()
+            self._spool = None
+        return errors
 
     def _on_detector_measurement(self, result):
         data = {

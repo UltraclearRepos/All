@@ -6,11 +6,15 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from urllib.parse import urlparse
 
+import cv2
+import numpy as np
 from fastapi.testclient import TestClient
 
+import controller as controller_module
 import server
 import edge_client
 from recording_control import RecordingControl
+from streams import FrameStream
 
 
 class RecordingControlTests(unittest.TestCase):
@@ -71,11 +75,12 @@ class RecordingControlTests(unittest.TestCase):
             video = Path(directory) / control.session / "camera_recording.mp4"
             video.parent.mkdir(parents=True)
             video.write_bytes(b"0123456789")
-            self.assertEqual(client.get("/api/recording/video").status_code, 401)
+            self.assertEqual(client.get("/api/recording/video", params={"session": control.session}).status_code, 401)
             ticket = client.post("/api/recording/ticket", headers=user)
             self.assertEqual(ticket.status_code, 204)
             self.assertIn("HttpOnly", ticket.headers["set-cookie"])
-            response = client.get("/api/recording/video", headers={
+            old_session = control.session
+            response = client.get("/api/recording/video", params={"session": old_session}, headers={
                 "Range": "bytes=2-5",
                 "Cookie": f"recording_ticket={client.cookies.get('recording_ticket')}",
             })
@@ -87,6 +92,17 @@ class RecordingControlTests(unittest.TestCase):
             for _ in range(2):
                 self.assertEqual(client.post("/api/edge/prepare", json={"id": command["id"]}, headers=edge).status_code, 200)
             controller.discard_web_session.assert_called_once_with(command["previous_session"])
+            control.complete(command["id"], None)
+            control.submit("alice", "stop")
+            command = control.poll()
+            control.complete(command["id"], None)
+            new_video = Path(directory) / control.session / "camera_recording.mp4"
+            new_video.parent.mkdir(parents=True)
+            new_video.write_bytes(b"new recording")
+            cookie = {"Cookie": f"recording_ticket={client.cookies.get('recording_ticket')}"}
+            self.assertEqual(client.get("/api/recording/video", params={"session": old_session}, headers=cookie).status_code, 409)
+            response = client.get("/api/recording/video", params={"session": control.session}, headers=cookie)
+            self.assertEqual(response.content, b"new recording")
 
     def test_remote_edge_polls_and_executes_start_and_stop(self):
         control = RecordingControl()
@@ -136,6 +152,118 @@ class RecordingControlTests(unittest.TestCase):
                 time.sleep(0.01)
             self.assertEqual(control.snapshot("alice")["state"], "preview")
             edge.stop_phase1.assert_called_once()
+
+    def test_record_again_encodes_only_the_new_session(self):
+        class FakeOnlineSession:
+            def __init__(self, session, overlays=False):
+                pass
+
+            def run_stage(self, stage, output, on_process):
+                return True
+
+        class FakeStream(FrameStream):
+            def _open(self):
+                pass
+
+            def _close(self):
+                pass
+
+            def _capture_loop(self):
+                while self.running:
+                    time.sleep(0.01)
+
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.object(controller_module, "DATA_DIR", Path(directory)), \
+             patch.object(controller_module, "OnlineSession", FakeOnlineSession), \
+             patch.object(server, "verify_user", return_value="alice"), \
+             patch.dict(os.environ, {"ULTRACLEAR_EDGE_TOKEN": "test-edge"}):
+            controller = controller_module.Controller()
+            control = RecordingControl()
+            with patch.object(server, "controller", controller), \
+                 patch.object(server, "recording_control", control):
+                http = TestClient(server.app, base_url="https://testserver")
+                edge_headers = {"X-Edge-Token": "test-edge"}
+                user_headers = {"Authorization": "Bearer user-token"}
+                edge = edge_client.EdgeClient("https://testserver", "unused")
+                edge.camera = FakeStream()
+                edge.us = FakeStream()
+
+                class Transport:
+                    def __enter__(self):
+                        return self
+
+                    def __exit__(self, *args):
+                        pass
+
+                    def post(self, url, data, files, timeout, headers):
+                        time.sleep(0.02)
+                        return http.post(urlparse(url).path, data=data, files=files, headers=headers)
+
+                def post(endpoint, json_data=None, files=None):
+                    response = http.post(endpoint, json=json_data, headers=edge_headers)
+                    response.raise_for_status()
+                    return response.json()
+
+                edge._post = post
+
+                def wait_for(state):
+                    deadline = time.monotonic() + 10
+                    while time.monotonic() < deadline:
+                        if control.snapshot("alice")["state"] == state:
+                            return
+                        time.sleep(0.01)
+                    self.fail(f"Recording did not reach {state}")
+
+                def record(value):
+                    http.get("/api/edge/command", headers=edge_headers)
+                    response = http.post("/api/recording/command", json={"action": "start"}, headers=user_headers)
+                    self.assertEqual(response.status_code, 200)
+                    command = http.get("/api/edge/command", headers=edge_headers).json()["command"]
+                    self.assertEqual(http.post("/api/edge/prepare", json={"id": command["id"]},
+                                               headers=edge_headers).status_code, 200)
+                    edge.session_name = command["session"]
+                    edge.start_phase1()
+                    http.post("/api/edge/complete", json={"id": command["id"]}, headers=edge_headers)
+                    wait_for("recording")
+                    for index in range(3):
+                        frame = np.full((20, 20, 3), value, dtype=np.uint8)
+                        edge.camera._publish(frame, 10.0 + index * 0.1)
+                        edge.us._publish(frame, 10.0 + index * 0.1)
+                    http.post("/api/recording/command", json={"action": "stop"}, headers=user_headers)
+                    command = http.get("/api/edge/command", headers=edge_headers).json()["command"]
+                    edge.stop_phase1()
+                    http.post("/api/edge/complete", json={"id": command["id"]}, headers=edge_headers)
+                    wait_for("preview")
+                    return control.session
+
+                with patch.object(edge_client.requests, "Session", return_value=Transport()):
+                    first = record(20)
+                    second = record(200)
+                self.assertNotEqual(first, second)
+                self.assertFalse((Path(directory) / first).exists())
+                ok, encoded = cv2.imencode(".png", np.zeros((2, 2, 3), dtype=np.uint8))
+                self.assertTrue(ok)
+                late = http.post("/api/ingest/frame", headers=edge_headers,
+                                 data={"session": first, "stream_type": "mapping", "index": 1, "timestamp": 1},
+                                 files={"frame": ("late.png", encoded.tobytes(), "image/png")})
+                self.assertEqual(late.status_code, 409)
+                self.assertFalse((Path(directory) / first).exists())
+                current = Path(directory) / second
+                self.assertEqual(len(list((current / "input/camera/mapping/frames").glob("*.png"))), 3)
+                capture = cv2.VideoCapture(str(current / "camera_recording.mp4"))
+                try:
+                    ok, frame = capture.read()
+                    self.assertTrue(ok)
+                    self.assertGreater(float(frame.mean()), 180)
+                finally:
+                    capture.release()
+                http.post("/api/recording/ticket", headers=user_headers)
+                cookie = {"Cookie": f"recording_ticket={http.cookies.get('recording_ticket')}"}
+                self.assertEqual(http.get("/api/recording/video", params={"session": first}, headers=cookie).status_code, 409)
+                response = http.get("/api/recording/video", params={"session": second},
+                                    headers={**cookie, "Range": "bytes=0-31"})
+                self.assertEqual(response.status_code, 206)
+                self.assertEqual(len(response.content), 32)
 
 
 if __name__ == "__main__":

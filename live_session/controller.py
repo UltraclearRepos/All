@@ -433,7 +433,7 @@ class Controller:
             with self.lock:
                 if self.session == phase_session and self.phases[phase] == "processing":
                     self.phases[phase] = "done" if ok else "failed"
-            self.say(f"phase {phase}: {self.phases[phase]}")
+                    self.say(f"phase {phase}: {self.phases[phase]}")
         threading.Thread(target=run, daemon=True).start()
 
     def discard_web_session(self, name):
@@ -466,6 +466,12 @@ class Controller:
                 self.cloud_previews = {"camera": None, "us": None}
 
     # ---------------------------------------------------------------- remote ingestion
+    def _validate_ingest(self, session, phase):
+        if self.session != session:
+            raise RuntimeError("Incoming data does not belong to the active cloud session")
+        if self.phases[phase] != "recording":
+            raise RuntimeError(f"Phase {phase} is not recording")
+
     def ingest_frame(self, session_name, stream_type, index, timestamp, frame_bytes):
         """Save a frame received from an edge client into the session's input folder."""
         session = session_path(session_name)
@@ -478,39 +484,40 @@ class Controller:
         else:
             raise ValueError(f"Unknown stream type: {stream_type}")
 
-        # Use FrameWriter-like logic to save frame and timestamp
-        frames_dir = output_dir / "frames"
-        timestamps_dir = output_dir / "timestamps"
-        frames_dir.mkdir(parents=True, exist_ok=True)
-        timestamps_dir.mkdir(parents=True, exist_ok=True)
+        with self.lock:
+            self._validate_ingest(session, "2" if stream_type == "tracking" else "1")
+            frames_dir = output_dir / "frames"
+            timestamps_dir = output_dir / "timestamps"
+            frames_dir.mkdir(parents=True, exist_ok=True)
+            timestamps_dir.mkdir(parents=True, exist_ok=True)
 
-        preview_name = (
-            "camera" if stream_type in ("mapping", "tracking") else "us"
-        )
-        decoded = cv2.imdecode(np.frombuffer(frame_bytes, dtype=np.uint8), cv2.IMREAD_UNCHANGED)
-        if decoded is None:
-            raise ValueError(f"Cannot decode uploaded {stream_type} frame {index}")
-        ok, encoded = cv2.imencode(".jpg", decoded, [cv2.IMWRITE_JPEG_QUALITY, 80])
-        if not ok:
-            raise RuntimeError(f"Cannot encode uploaded {stream_type} preview {index}")
-        frame_path = frames_dir / f"{int(index):06d}.png"
-        frame_path.write_bytes(frame_bytes)
-        with self.cloud_previews_lock:
-            self.cloud_previews[preview_name] = encoded.tobytes()
+            preview_name = "camera" if stream_type in ("mapping", "tracking") else "us"
+            decoded = cv2.imdecode(np.frombuffer(frame_bytes, dtype=np.uint8), cv2.IMREAD_UNCHANGED)
+            if decoded is None:
+                raise ValueError(f"Cannot decode uploaded {stream_type} frame {index}")
+            ok, encoded = cv2.imencode(".jpg", decoded, [cv2.IMWRITE_JPEG_QUALITY, 80])
+            if not ok:
+                raise RuntimeError(f"Cannot encode uploaded {stream_type} preview {index}")
+            frame_path = frames_dir / f"{int(index):06d}.png"
+            frame_path.write_bytes(frame_bytes)
+            with self.cloud_previews_lock:
+                self.cloud_previews[preview_name] = encoded.tobytes()
 
-        timestamp_path = timestamps_dir / f"{int(index):06d}.csv"
-        temporary_path = timestamp_path.with_suffix(".csv.tmp")
-        temporary_path.write_text(f"{float(timestamp):.6f}\n", encoding="utf-8")
-        os.replace(temporary_path, timestamp_path)
+            timestamp_path = timestamps_dir / f"{int(index):06d}.csv"
+            temporary_path = timestamp_path.with_suffix(".csv.tmp")
+            temporary_path.write_text(f"{float(timestamp):.6f}\n", encoding="utf-8")
+            os.replace(temporary_path, timestamp_path)
 
     def ingest_detector(self, session_name, timestamp, counts, window_s):
         """Save a detector measurement received from an edge client."""
         session = session_path(session_name)
-        detector_dir = session / DETECTOR_DIR
-        detector_dir.mkdir(parents=True, exist_ok=True)
-        
-        from streams import write_measurement
-        write_measurement(detector_dir, float(timestamp), counts, float(window_s))
+        with self.lock:
+            self._validate_ingest(session, "2")
+            detector_dir = session / DETECTOR_DIR
+            detector_dir.mkdir(parents=True, exist_ok=True)
+
+            from streams import write_measurement
+            write_measurement(detector_dir, float(timestamp), counts, float(window_s))
 
     def start_cloud_phase1(self, session_name):
         with self.lock:

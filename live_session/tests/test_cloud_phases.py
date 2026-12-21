@@ -14,6 +14,7 @@ from fastapi import HTTPException
 import controller as controller_module
 import edge_client
 import server
+from streams import FrameStream
 
 
 class CloudPhaseTests(unittest.TestCase):
@@ -92,7 +93,9 @@ class CloudPhaseTests(unittest.TestCase):
         self.mapping_done.set()
         self.wait_for_state("1", "done")
         self.assertEqual(self.stages[:3], ["mapping", "attach_poses", "reconstruct"])
-        self.controller.ingest_frame("online/test", "tracking", 7, 124, encoded.tobytes())
+        tracking_frames = session / "input/camera/tracking/frames"
+        tracking_frames.mkdir(parents=True)
+        (tracking_frames / "000007.png").write_bytes(encoded.tobytes())
         for folder in ("input/camera/tracking", "input/detector"):
             (session / folder).mkdir(parents=True, exist_ok=True)
             (session / folder / "finished").touch()
@@ -154,6 +157,7 @@ class CloudPhaseTests(unittest.TestCase):
             self.controller.discard_web_session("online/other")
 
     def test_ingested_camera_frame_replaces_cloud_preview(self):
+        self.controller.start_cloud_phase1("preview")
         frame = np.zeros((12, 16, 3), dtype=np.uint8)
         frame[:, :, 1] = 200
         ok, encoded = cv2.imencode(".png", frame)
@@ -171,6 +175,42 @@ class CloudPhaseTests(unittest.TestCase):
             "preview", "us", 1, 124.0, encoded.tobytes()
         )
         self.assertIsNotNone(self.controller.preview_jpeg("us"))
+
+    def test_ingestion_rejects_other_or_finished_sessions(self):
+        self.controller.start_cloud_phase1("online/current")
+        ok, encoded = cv2.imencode(".png", np.zeros((2, 2, 3), dtype=np.uint8))
+        self.assertTrue(ok)
+        with self.assertRaisesRegex(RuntimeError, "active cloud session"):
+            self.controller.ingest_frame("online/old", "mapping", 1, 1, encoded.tobytes())
+        self.assertFalse((Path(self.temp.name) / "online/old").exists())
+        self.controller.ingest_frame("online/current", "mapping", 1, 1, encoded.tobytes())
+        self.controller.stop_cloud_phase1()
+        with self.assertRaisesRegex(RuntimeError, "not recording"):
+            self.controller.ingest_frame("online/current", "mapping", 2, 2, encoded.tobytes())
+        self.assertFalse((Path(self.temp.name) / "online/current/input/camera/mapping/frames/000002.png").exists())
+
+    def test_old_phase_worker_does_not_report_new_session_state(self):
+        tasks = []
+
+        class DeferredThread:
+            def __init__(self, target, daemon):
+                tasks.append(target)
+
+            def start(self):
+                pass
+
+        job = Mock()
+        job.wait.return_value = False
+        self.controller.jobs = [job]
+        self.controller.session = Path(self.temp.name) / "old"
+        self.controller.phases["1"] = "processing"
+        self.controller.say = Mock()
+        with patch.object(controller_module.threading, "Thread", DeferredThread):
+            self.controller._finish_in_background("1", [])
+        self.controller.session = Path(self.temp.name) / "new"
+        self.controller.phases["1"] = "recording"
+        tasks[0]()
+        self.controller.say.assert_not_called()
 
     def test_phase2_missing_map_returns_http_conflict(self):
         async def request():
@@ -238,66 +278,128 @@ class EdgePhaseTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Phase 1 is failed"):
             client.wait_for_phase1()
 
-    @patch.object(edge_client.requests, "post")
-    def test_publisher_stops_with_recording_and_resumes_at_cloud_index(self, post):
-        client = edge_client.EdgeClient("https://cloud", "online/test")
-        stream = Mock(recording=False)
-        publish = client._make_publisher("tracking", stream, next_index=8)
-        frame = np.zeros((2, 2, 3), dtype=np.uint8)
-        publish(frame, 1)
-        post.assert_not_called()
-        stream.recording = True
-        publish(frame, 2)
-        self.assertEqual(post.call_args.kwargs["data"]["index"], 8)
-        stream.recording = False
-        publish(frame, 3)
-        self.assertEqual(post.call_count, 1)
-
-    @patch.object(edge_client.requests, "post")
-    def test_phase1_stop_waits_for_inflight_upload(self, post):
+    @patch.object(edge_client.requests, "Session")
+    def test_capture_continues_while_upload_blocks_and_stop_drains_frames(self, session_class):
         client = edge_client.EdgeClient("https://cloud", "online/test")
         started = threading.Event()
         release = threading.Event()
         stopped = threading.Event()
-
-        class Stream:
-            recording = True
-            error = None
-
-            def stop_recording(self):
-                self.recording = False
-
-            def disconnect(self):
-                pass
-
-        client.camera = Stream()
-        client.us = Stream()
-        publish = client._make_publisher("mapping", client.camera)
-        client._make_publisher("us", client.us)
+        errors = []
+        uploads = []
+        transport = session_class.return_value.__enter__.return_value
 
         def send(url, **kwargs):
-            if url.endswith("/api/ingest/frame"):
+            uploads.append(kwargs["data"].copy())
+            if len(uploads) == 1:
                 started.set()
                 if not release.wait(5):
                     raise RuntimeError("Upload was not released")
-            return Mock(ok=True, json=Mock(return_value={"ok": True}))
+            return Mock()
 
-        post.side_effect = send
-        upload = threading.Thread(target=publish, args=(np.zeros((2, 2, 3), dtype=np.uint8), 1))
-        stop = threading.Thread(target=lambda: (client.stop_phase1(), stopped.set()))
-        upload.start()
+        transport.post.side_effect = send
+        client._post = Mock(return_value={"ok": True})
+        client._spool = tempfile.TemporaryDirectory()
+        self.addCleanup(client._spool.cleanup)
+        client.camera = FrameStream()
+        client.us = FrameStream()
+        client.camera.disconnect = Mock()
+        client.us.disconnect = Mock()
+        client._start_frame_upload("mapping", client.camera, next_index=8)
+        client._start_frame_upload("us", client.us)
+
+        def stop():
+            try:
+                client.stop_phase1()
+            except Exception as exc:
+                errors.append(exc)
+            finally:
+                stopped.set()
+
+        worker = threading.Thread(target=stop)
         try:
+            frame = np.zeros((2, 2, 3), dtype=np.uint8)
+            client.camera._publish(frame, 1)
             self.assertTrue(started.wait(5))
-            stop.start()
+            client.camera._publish(frame, 2)
+            client.camera._publish(frame, 3)
+            client.session_name = "online/new-session"
+            worker.start()
             self.assertFalse(stopped.wait(0.1))
             release.set()
             self.assertTrue(stopped.wait(5))
-            self.assertTrue(post.call_args.args[0].endswith("/api/cloud/phase1/stop"))
+            self.assertFalse(errors)
+            self.assertEqual([item["index"] for item in uploads], [8, 9, 10])
+            self.assertTrue(all(item["session"] == "online/test" for item in uploads))
+            client._post.assert_called_once_with("/api/cloud/phase1/stop")
         finally:
             release.set()
-            upload.join()
-            if stop.ident is not None:
-                stop.join()
+            if worker.ident is not None:
+                worker.join()
+
+    @patch.object(edge_client.requests, "Session")
+    def test_phase1_stop_reports_frame_upload_failure(self, session_class):
+        client = edge_client.EdgeClient("https://cloud", "online/test")
+        transport = session_class.return_value.__enter__.return_value
+        transport.post.side_effect = edge_client.requests.ConnectionError("upload failed")
+        client._post = Mock(return_value={"ok": True})
+        client._spool = tempfile.TemporaryDirectory()
+        self.addCleanup(client._spool.cleanup)
+        client.camera = FrameStream()
+        client.us = FrameStream()
+        client.camera.disconnect = Mock()
+        client.us.disconnect = Mock()
+        client._start_frame_upload("mapping", client.camera)
+        client._start_frame_upload("us", client.us)
+        client.camera._publish(np.zeros((2, 2, 3), dtype=np.uint8), 1)
+        with self.assertRaisesRegex(RuntimeError, "upload failed"):
+            client.stop_phase1()
+        client._post.assert_called_once_with("/api/cloud/phase1/stop")
+
+    @patch.object(edge_client.requests, "Session")
+    def test_phase1_stop_reports_local_frame_write_failure(self, session_class):
+        client = edge_client.EdgeClient("https://cloud", "online/test")
+        client._post = Mock(return_value={"ok": True})
+        client._spool = tempfile.TemporaryDirectory()
+        self.addCleanup(client._spool.cleanup)
+        client.camera = FrameStream()
+        client.us = FrameStream()
+        client.camera.disconnect = Mock()
+        client.us.disconnect = Mock()
+        client._start_frame_upload("mapping", client.camera)
+        client._start_frame_upload("us", client.us)
+        with patch("streams.FrameWriter.write", side_effect=OSError("disk full")):
+            client.camera._publish(np.zeros((2, 2, 3), dtype=np.uint8), 1)
+            with self.assertRaisesRegex(RuntimeError, "disk full"):
+                client.stop_phase1()
+        client._post.assert_called_once_with("/api/cloud/phase1/stop")
+
+    def test_disconnect_waits_for_old_capture_thread(self):
+        entered = threading.Event()
+        release = threading.Event()
+
+        class CaptureStream(FrameStream):
+            def _open(self):
+                pass
+
+            def _close(self):
+                pass
+
+            def _capture_loop(self):
+                entered.set()
+                release.wait(5)
+
+        stream = CaptureStream()
+        stream.connect()
+        self.assertTrue(entered.wait(5))
+        worker = threading.Thread(target=stream.disconnect)
+        worker.start()
+        try:
+            worker.join(0.1)
+            self.assertTrue(worker.is_alive())
+        finally:
+            release.set()
+            worker.join(5)
+        self.assertFalse(worker.is_alive())
 
 
 if __name__ == "__main__":

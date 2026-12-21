@@ -7,12 +7,12 @@ services:
     volumes:
       - .:/app:ro
       - ./data:/app/data
-      - ${ULTRACLEAR_AUTH_CA_FILE:-../app/certs/cert.pem}:/run/ultraclear-auth-ca.pem:ro
+      - ${ULTRACLEAR_AUTH_CA_FILE:-${HOME}/.config/ultraclear/internal-tls/cert.pem}:/run/ultraclear-auth-ca.pem:ro
     extra_hosts:
       - "my-demo-app.local:host-gateway"
     environment:
       - PYTHONUNBUFFERED=1
       - ULTRACLEAR_EDGE_TOKEN=${ULTRACLEAR_EDGE_TOKEN:-}
-      - ULTRACLEAR_AUTH_VERIFY_URL=${ULTRACLEAR_AUTH_VERIFY_URL:-https://my-demo-app.local/api/auth/verify}
+      - ULTRACLEAR_AUTH_VERIFY_URL=${ULTRACLEAR_AUTH_VERIFY_URL:-https://my-demo-app.local:8000/auth/verify}
       - ULTRACLEAR_AUTH_CA_BUNDLE=/run/ultraclear-auth-ca.pem
     restart: unless-stopped

@@ -177,15 +177,13 @@ async def ingest_frame(
 ):
     verify_edge(x_edge_token)
     frame_bytes = await frame.read()
-    controller.ingest_frame(session, stream_type, index, timestamp, frame_bytes)
-    return {"ok": True}
+    return run_action(controller.ingest_frame, session, stream_type, index, timestamp, frame_bytes)
 
 
 @app.post("/api/ingest/detector")
 def ingest_detector(data: DetectorIngest, x_edge_token: str = Header(default="", alias="X-Edge-Token")):
     verify_edge(x_edge_token)
-    controller.ingest_detector(data.session, data.timestamp, data.counts, data.window_s)
-    return {"ok": True}
+    return run_action(controller.ingest_detector, data.session, data.timestamp, data.counts, data.window_s)
 
 
 # ------------------------------------------------------------------ cloud orchestration
@@ -237,10 +235,12 @@ def recording_status(authorization: str = Header(default="")):
 
 
 @app.get("/api/recording/video")
-def recording_video(recording_ticket: str = Cookie(default="")):
+def recording_video(session: str, recording_ticket: str = Cookie(default="")):
     status = run_action(recording_control.snapshot, media_owner(recording_ticket))
     if status["state"] not in ("preview", "done") or not status["session"]:
         raise HTTPException(status_code=409, detail="Recording video is not ready")
+    if session != status["session"]:
+        raise HTTPException(status_code=409, detail="Recording session has changed")
     path = session_path(status["session"]) / "camera_recording.mp4"
     if not path.is_file():
         raise HTTPException(status_code=404, detail="Recording video is missing")

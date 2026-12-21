@@ -63,6 +63,7 @@ class FrameStream:
         self.running = False
         self.error = None
         self._queue = None
+        self._capture_thread = None
         self._writer_thread = None
         self._output_dir = None
         self.recorded = 0
@@ -71,17 +72,26 @@ class FrameStream:
     def connect(self):
         if self.connected:
             return
+        if self._capture_thread is not None and self._capture_thread.is_alive():
+            raise RuntimeError(f"{self.name} capture thread is still stopping")
         self._open()
         self.connected = True
         self.running = True
-        threading.Thread(target=self._run_capture, name=f"{self.name}-capture", daemon=True).start()
+        self._capture_thread = threading.Thread(
+            target=self._run_capture, name=f"{self.name}-capture", daemon=True)
+        self._capture_thread.start()
 
     def disconnect(self):
+        if not self.connected:
+            return
         if self.recording:
             self.stop_recording()
         self.running = False
         self.connected = False
         self._close()
+        self._capture_thread.join(timeout=5)
+        if self._capture_thread.is_alive():
+            raise RuntimeError(f"{self.name} capture thread did not stop")
 
     def _run_capture(self):
         try:
@@ -110,31 +120,35 @@ class FrameStream:
 
     def stop_recording(self):
         """Stop taking frames, write the queued ones, then <folder>/finished."""
-        if not self.recording:
-            return
-        frames_queue, self._queue = self._queue, None
-        frames_queue.put(None)
+        with self.lock:
+            if not self.recording:
+                return
+            frames_queue, self._queue = self._queue, None
+            frames_queue.put(None)
         self._writer_thread.join()
         mark_finished(self._output_dir)
         print(f"[{self.name}] {self.recorded} frames -> {self._output_dir}")
 
     def _write_loop(self, writer, frames_queue):
         index = writer.next_index
-        while True:
-            item = frames_queue.get()
-            if item is None:
-                return
-            frame, timestamp = item
-            writer.write(index, frame, timestamp)
-            index += 1
-            self.recorded = writer.count
+        try:
+            while True:
+                item = frames_queue.get()
+                if item is None:
+                    return
+                frame, timestamp = item
+                writer.write(index, frame, timestamp)
+                index += 1
+                self.recorded = writer.count
+        except (OSError, RuntimeError, cv2.error) as exc:
+            self.error = f"writing frames stopped: {type(exc).__name__}: {exc}"
+            print(f"[{self.name}] {self.error}")
 
     def _publish(self, frame, timestamp):
         with self.lock:
             self.latest_frame = frame
-        frames_queue = self._queue
-        if frames_queue is not None:
-            frames_queue.put((frame, timestamp))
+            if self._queue is not None and self.error is None:
+                self._queue.put((frame, timestamp))
 
     def preview_jpeg(self):
         with self.lock:
