@@ -1,7 +1,7 @@
 """Unpack a saved US recording into the frame folder read by segment_frames.py.
 
     raw/us/<recording>.<video> + raw/us/<recording>.csv (timestamp,frame_index)
-        ->  input/us/frames/000000.png, ... (grayscale, sides cropped) + input/us/timestamps/000000.csv, ...
+        ->  input/us/mapping/frames/000000.png, ... (grayscale, sides cropped) + input/us/mapping/timestamps/000000.csv, ...
             frames 0..end-frame (default: the whole video)
 
 Usage:
@@ -14,7 +14,7 @@ from pathlib import Path
 
 import cv2
 
-from run_session import US_FRAMES_DIR
+from run_session import US_MAPPING_DIR
 from unpack_common import (
     FrameWriter,
     create_parser,
@@ -54,7 +54,7 @@ def main():
     video_path, timestamps_path = find_recording(session / RAW_US_DIR)
     timestamps = load_timestamps(timestamps_path)
 
-    writer = FrameWriter(session / US_FRAMES_DIR)
+    writer = FrameWriter(session / US_MAPPING_DIR)
     for index, frame in enumerate(read_video_frames(video_path)):
         if arguments.end_frame is not None and index > arguments.end_frame:
             break
@@ -65,7 +65,7 @@ def main():
             print(f"Frame {index}")
     if arguments.end_frame is None and writer.count != len(timestamps):
         raise RuntimeError(f"{video_path} has {writer.count} frames, the CSV has {len(timestamps)} timestamps")
-    print(f"US: {writer.count} frames -> {session / US_FRAMES_DIR}")
+    print(f"US: {writer.count} frames -> {session / US_MAPPING_DIR}")
 
 
 if __name__ == "__main__":

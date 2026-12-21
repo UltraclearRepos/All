@@ -36,7 +36,7 @@
           <h2>Phase 1 · Mapping</h2>
           <span class="badge" id="phase1State">idle</span>
         </div>
-        <p class="hint">Camera → input/camera/mapping, US → input/us. Runs stage <code>mapping</code>
+        <p class="hint">Camera → input/camera/mapping, US → input/us/mapping. Runs stage <code>mapping</code>
           (build_map + segment) on the incoming frames. Ending it stops the streams, lets mapping
           finish and runs <code>attach_poses</code> + <code>reconstruct</code>.</p>
         <div class="buttons">
@@ -50,7 +50,7 @@
           <h2>Phase 2 · Tracking + gamma</h2>
           <span class="badge" id="phase2State">idle</span>
         </div>
-        <p class="hint">Camera → input/camera/tracking. Runs stage <code>tracking</code>
+        <p class="hint">Camera → input/camera/tracking, US → input/us/tracking (recorded, not processed). Runs stage <code>tracking</code>
           (track_on_map + reconstruct_gamma) on the incoming data. <em>Measure</em> starts the detector
           counting without a break: every window gives one measurement → input/detector, until
           <em>Stop measure</em>.</p>
@@ -115,7 +115,7 @@
       <div class="panel preview">
         <h2>Ultrasound</h2>
         <img id="previewUs" src="/preview/us" alt="">
-        <div class="unused" id="unusedUs" hidden>Not connected (phase 2 does not use it).</div>
+        <div class="unused" id="unusedUs" hidden>Not connected.</div>
       </div>
       <div class="panel log-panel">
         <div class="panel-head">

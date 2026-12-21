@@ -45,7 +45,8 @@ GAMMA_SCRIPT = ALL_DIR / "gamma_reconstruction_Robin" / "scripts" / "reconstruct
 # Session folders, relative to the session root.
 CAMERA_MAPPING_DIR = Path("input/camera/mapping")  # frames/*.png + timestamps/*.csv (unpack_camera.py)
 CAMERA_TRACKING_DIR = Path("input/camera/tracking")  # frames after the mapping pass (unpack_camera.py)
-US_FRAMES_DIR = Path("input/us")                   # frames/*.png + timestamps/*.csv (unpack_us.py)
+US_MAPPING_DIR = Path("input/us/mapping")          # frames/*.png + timestamps/*.csv (unpack_us.py)
+US_TRACKING_DIR = Path("input/us/tracking")        # US frames recorded during tracking (not processed yet)
 DETECTOR_DIR = Path("input/detector")              # <timestamp>.csv, one detector measurement per file
 MAPPING_DIR = Path("tracking/mapping")             # map/global_map.npz, poses_mapping.npz, diagnostics
 TRACKING_DIR = Path("tracking/tracking")           # poses/<timestamp>.npz (one per frame, map frame), tracking.csv, diagnostics
@@ -93,7 +94,7 @@ def run_step(name, script, arguments, session):
 
 def parse_arguments():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("session", type=Path, help="Session name in All/data (or a full path) with input/camera/mapping and input/us.")
+    parser.add_argument("session", type=Path, help="Session name in All/data (or a full path) with input/camera/mapping and input/us/mapping.")
     parser.add_argument("--from-stage", choices=STAGES, default=STAGES[0], help="Resume from this stage.")
     parser.add_argument("--overlays", action="store_true", help="Save PNG overlays of the segmentation.")
     return parser.parse_args()
@@ -110,7 +111,7 @@ def main():
                 "--output-dir", session / MAPPING_DIR,
             ]),
             ("segment", SEGMENT_SCRIPT, [
-                "--input-dir", session / US_FRAMES_DIR,
+                "--input-dir", session / US_MAPPING_DIR,
                 "--output-dir", session / US_SEGMENTATION_DIR,
                 *(["--overlays"] if arguments.overlays else []),
             ]),

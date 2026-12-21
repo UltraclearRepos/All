@@ -7,7 +7,7 @@ Every project script runs as its own process (the projects' module names collide
 marker file "finished" (FINISHED_MARKER), written when the recording into it stops.
 Sessions live in All/data/<session>/.
 
-    stage "mapping"       build_map --watch --no-videos  ||  segment --watch     (input/camera/mapping, input/us)
+    stage "mapping"       build_map --watch --no-videos  ||  segment --watch     (input/camera/mapping, input/us/mapping)
     stage "attach_poses"  mapping poses interpolated to the US timestamps
     stage "reconstruct"   3D reconstruction of the segmentation + surface meshes (no napari window)
     stage "tracking"      track_on_map --watch --no-videos  ||  reconstruct_gamma --watch
@@ -42,7 +42,8 @@ GAMMA_SCRIPT = ALL_DIR / "gamma_reconstruction_Robin" / "scripts" / "reconstruct
 # Session folders, relative to the session root.
 CAMERA_MAPPING_DIR = Path("input/camera/mapping")  # frames/*.png + timestamps/*.csv, written live
 CAMERA_TRACKING_DIR = Path("input/camera/tracking")  # frames after the mapping pass, written live
-US_FRAMES_DIR = Path("input/us")                   # frames/*.png + timestamps/*.csv, written live
+US_MAPPING_DIR = Path("input/us/mapping")          # frames/*.png + timestamps/*.csv, written live
+US_TRACKING_DIR = Path("input/us/tracking")        # US frames of phase 2, written live (not processed yet)
 DETECTOR_DIR = Path("input/detector")              # <timestamp>.csv, one detector measurement per file
 MAPPING_DIR = Path("tracking/mapping")             # map/global_map.npz, poses_mapping.npz, diagnostics
 TRACKING_DIR = Path("tracking/tracking")           # poses/<timestamp>.npz (one per tracked frame, map frame), tracking.csv
@@ -105,7 +106,7 @@ class OnlineSession:
                     # "--no-videos",  # diagnostics only: the live_session page shows the result
                 ]),
                 ("segment", SEGMENT_SCRIPT, [
-                    "--input-dir", session / US_FRAMES_DIR,
+                    "--input-dir", session / US_MAPPING_DIR,
                     "--output-dir", session / US_SEGMENTATION_DIR,
                     "--watch",
                     *(["--overlays"] if overlays else []),

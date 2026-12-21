@@ -1,10 +1,10 @@
 """Live session tool: streams camera, US and gamma detector straight into the input/ folders
 of a session (no raw/ recording) and runs the orchestrator stages on them while they grow.
 
-    Phase 1  camera + US  -> input/camera/mapping, input/us     stage "mapping" (watch mode)
-    End 1    streams stop                                       stages "attach_poses", "reconstruct"
-    Phase 2  camera + detector -> input/camera/tracking, input/detector
-                                                                stage "tracking" (track + gamma, watch mode)
+    Phase 1  camera + US  -> input/camera/mapping, input/us/mapping   stage "mapping" (watch mode)
+    End 1    streams stop                                             stages "attach_poses", "reconstruct"
+    Phase 2  camera + US + detector -> input/camera/tracking, input/us/tracking, input/detector
+                                                                      stage "tracking" (track + gamma, watch mode)
     The page shows the US reconstruction in the map frame with the tracked probe and the gamma sources.
 
 Usage (All/.venv):

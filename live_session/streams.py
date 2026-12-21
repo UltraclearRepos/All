@@ -1,7 +1,8 @@
 """Data streams written straight into the input/ folders of a session (no raw/ recording).
 
     camera    input/camera/<mapping|tracking>/frames/*.png + timestamps/*.csv
-    US        input/us/frames/*.png (grayscale, sides cropped as unpack_us.py) + timestamps/*.csv
+    US        input/us/<mapping|tracking>/frames/*.png (grayscale, sides cropped as unpack_us.py)
+              + timestamps/*.csv
     detector  input/detector/<timestamp>.csv, one file per measurement (as unpack_detector.py),
               counting without a break between Measure and Stop measure, one file per window
 

@@ -7,9 +7,9 @@ starts, `run_stage(name)` runs one stage (every step is a script process).
 
 | Step | Streams | Stages |
 |---|---|---|
-| Start phase 1 | camera → `input/camera/mapping`, US → `input/us` | `mapping` (build_map + segment, `--watch`) |
+| Start phase 1 | camera → `input/camera/mapping`, US → `input/us/mapping` | `mapping` (build_map + segment, `--watch`) |
 | End phase 1 | streams stop, `finished` markers | mapping finishes, then `attach_poses` + `reconstruct` |
-| Start phase 2 | camera → `input/camera/tracking` | `tracking` (track_on_map + reconstruct_gamma, `--watch`) |
+| Start phase 2 | camera → `input/camera/tracking`, US → `input/us/tracking` (recorded and shown, not processed yet; phase 2 also runs without the US) | `tracking` (track_on_map + reconstruct_gamma, `--watch`) |
 | Measure … Stop measure (phase 2) | the detector counts without a break; every full window of the set length → `input/detector/<timestamp>.csv` | gamma picks up each one |
 | Stop phase 2 | streams stop, `finished` markers | tracking and gamma end (tracking always takes the newest frame, so there is no backlog) |
 

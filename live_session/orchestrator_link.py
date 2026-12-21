@@ -18,7 +18,8 @@ from run_session_online import (  # noqa: E402
     LOGS_DIR,
     MAPPING_DIR,
     TRACKING_DIR,
-    US_FRAMES_DIR,
+    US_MAPPING_DIR,
+    US_TRACKING_DIR,
     US_RECONSTRUCTION_DIR,
     OnlineSession,
 )
@@ -41,7 +42,8 @@ GAMMA_MAX_POSE_GAP_S = script_constant(GAMMA_SCRIPT, "MAX_POSE_GAP_S")
 
 __all__ = [
     "CAMERA_MAPPING_DIR", "CAMERA_TRACKING_DIR", "DATA_DIR", "DETECTOR_DIR", "FINISHED_MARKER",
-    "GAMMA_DIR", "LOGS_DIR", "MAPPING_DIR", "TRACKING_DIR", "US_FRAMES_DIR", "US_RECONSTRUCTION_DIR",
+    "GAMMA_DIR", "LOGS_DIR", "MAPPING_DIR", "TRACKING_DIR", "US_MAPPING_DIR", "US_TRACKING_DIR",
+    "US_RECONSTRUCTION_DIR",
     "OnlineSession", "FrameWriter", "DETECTOR_COUNT", "crop_us_sides", "ORCHESTRATOR_DIR",
     "GAMMA_MAX_POSE_GAP_S", "print_line",
 ]

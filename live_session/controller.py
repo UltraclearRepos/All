@@ -1,8 +1,9 @@
 """Phases of a live session: streams into input/ + stages of run_session_online.OnlineSession.
 
-    Phase 1 start   camera -> input/camera/mapping, US -> input/us;  stage "mapping"
+    Phase 1 start   camera -> input/camera/mapping, US -> input/us/mapping;  stage "mapping"
     Phase 1 stop    streams stop (finished markers), then stages "attach_poses" "reconstruct"
-    Phase 2 start   camera -> input/camera/tracking, detector -> input/detector;  stage "tracking"
+    Phase 2 start   camera -> input/camera/tracking, US -> input/us/tracking (recorded and shown,
+                    not processed yet), detector -> input/detector;  stage "tracking"
     Phase 2 stop    streams stop (finished markers); tracking (newest frame only) and gamma end
 
 The session folder (in All/data, e.g. online/session_1) is created when a phase starts.
@@ -32,8 +33,9 @@ from orchestrator_link import (
     GAMMA_MAX_POSE_GAP_S,
     MAPPING_DIR,
     TRACKING_DIR,
-    US_FRAMES_DIR,
+    US_MAPPING_DIR,
     US_RECONSTRUCTION_DIR,
+    US_TRACKING_DIR,
     OnlineSession,
     print_line,
 )
@@ -165,10 +167,10 @@ class Devices:
             return self._camera
         return self._replay("camera", folder, lambda: ReplayFrameStream("camera", self.replay_session / folder, self.clock))
 
-    def us(self):
+    def us(self, folder=US_MAPPING_DIR):
         if self.replay_session is None:
             return self._us
-        return self._replay("us", US_FRAMES_DIR, lambda: ReplayFrameStream("us", self.replay_session / US_FRAMES_DIR, self.clock))
+        return self._replay("us", folder, lambda: ReplayFrameStream("us", self.replay_session / folder, self.clock))
 
     def detector(self):
         if self.replay_session is None:
@@ -460,10 +462,10 @@ class Controller:
             session = self._set_session(session_name)
             with self.scene_lock:
                 self.scene.reset(session)
-            self.devices.start_replay_clock([CAMERA_MAPPING_DIR, US_FRAMES_DIR])
+            self.devices.start_replay_clock([CAMERA_MAPPING_DIR, US_MAPPING_DIR])
             try:
                 self._record(camera, session / CAMERA_MAPPING_DIR)
-                self._record(us, session / US_FRAMES_DIR)
+                self._record(us, session / US_MAPPING_DIR)
             except Exception:
                 self._stop_recording()
                 raise
@@ -499,24 +501,33 @@ class Controller:
                 self.scene.mark_phase_start()
 
             camera = self.devices.camera(CAMERA_TRACKING_DIR)
-            self.preview = {"camera": camera, "us": None}
             camera.connect()
+            # The US is recorded and shown, but tracking and gamma do not need it: phase 2 also
+            # runs without it (probe not connected, or a replayed session recorded without it).
+            us = self.devices.us(US_TRACKING_DIR)
+            try:
+                us.connect()
+            except Exception as exc:
+                self.say(f"phase 2 without US: {exc}")
+                us = None
+            self.preview = {"camera": camera, "us": us}
             detector = self.devices.detector() if use_detector else None
             if detector is not None:
                 detector.connect()
-            self.devices.start_replay_clock([CAMERA_TRACKING_DIR])
+            self.devices.start_replay_clock([CAMERA_TRACKING_DIR, US_TRACKING_DIR])
             try:
                 self._record(camera, session / CAMERA_TRACKING_DIR)
+                if us is not None:
+                    self._record(us, session / US_TRACKING_DIR)
                 if detector is not None:
                     self._record(detector, detector_dir)
             except Exception:
                 self._stop_recording()
                 raise
-            if self.devices.replay_session is None and self.devices.us().connected:
-                self.devices.us().disconnect()  # the US is not used in phase 2
             self._start_job(["tracking"])
             self.phases["2"] = "recording"
-            self.say("phase 2: recording camera" + (" + detector" if detector else "") + ", tracking + gamma running")
+            self.say("phase 2: recording camera" + (" + US" if us else "") + (" + detector" if detector else "")
+                     + ", tracking + gamma running")
             if detector is not None and self.devices.replay_session is not None:
                 # Replay: the recorded measurements, each at its recorded time (no Measure)
                 detector.start_measuring(None, self._on_measurement)
