@@ -29,7 +29,7 @@ import uvicorn
 from fastapi import FastAPI, HTTPException, Form, File, UploadFile, Header, Cookie
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -83,6 +83,18 @@ class RecordingCommand(BaseModel):
 class EdgeResult(BaseModel):
     id: str
     error: str | None = None
+
+
+class WebRTCOffer(BaseModel):
+    session: str
+    sdp: str = Field(min_length=1, max_length=262144)
+
+
+class WebRTCAnswer(BaseModel):
+    id: str
+    session: str
+    sdp: str | None = Field(default=None, max_length=262144)
+    error: str | None = Field(default=None, max_length=1000)
 
 
 def verify_edge(token: str = Header(default="", alias="X-Edge-Token")):
@@ -234,6 +246,19 @@ def recording_status(authorization: str = Header(default="")):
     return status
 
 
+@app.post("/api/recording/webrtc/offer")
+def recording_webrtc_offer(offer: WebRTCOffer, authorization: str = Header(default="")):
+    owner = verify_user(authorization)
+    offer_id = run_action(recording_control.create_webrtc_offer, owner, offer.session, offer.sdp)
+    return {"id": offer_id}
+
+
+@app.get("/api/recording/webrtc/answer/{offer_id}")
+def recording_webrtc_answer(offer_id: str, session: str, authorization: str = Header(default="")):
+    owner = verify_user(authorization)
+    return run_action(recording_control.webrtc_result, owner, session, offer_id)
+
+
 @app.get("/api/recording/video")
 def recording_video(session: str, recording_ticket: str = Cookie(default="")):
     status = run_action(recording_control.snapshot, media_owner(recording_ticket))
@@ -277,6 +302,18 @@ async def recording_preview(recording_ticket: str = Cookie(default="")):
 def edge_command(x_edge_token: str = Header(default="", alias="X-Edge-Token")):
     verify_edge(x_edge_token)
     return {"command": recording_control.poll()}
+
+
+@app.get("/api/edge/webrtc")
+def edge_webrtc(x_edge_token: str = Header(default="", alias="X-Edge-Token")):
+    verify_edge(x_edge_token)
+    return recording_control.poll_webrtc()
+
+
+@app.post("/api/edge/webrtc/answer")
+def edge_webrtc_answer(answer: WebRTCAnswer, x_edge_token: str = Header(default="", alias="X-Edge-Token")):
+    verify_edge(x_edge_token)
+    return run_action(recording_control.complete_webrtc_offer, answer.id, answer.session, answer.sdp, answer.error)
 
 
 @app.get("/api/edge/status")

@@ -74,6 +74,8 @@ class FrameStream:
             return
         if self._capture_thread is not None and self._capture_thread.is_alive():
             raise RuntimeError(f"{self.name} capture thread is still stopping")
+        with self.lock:
+            self.latest_frame = None
         self._open()
         self.connected = True
         self.running = True

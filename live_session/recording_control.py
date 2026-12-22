@@ -5,6 +5,8 @@ import time
 import uuid
 import secrets
 
+WEBRTC_OFFER_TTL_S = 60
+
 
 class RecordingControl:
     def __init__(self):
@@ -17,6 +19,7 @@ class RecordingControl:
         self.state = "idle"
         self.error = None
         self.tickets = {}
+        self.webrtc_offer = None
 
     def issue_ticket(self, owner):
         with self.lock:
@@ -45,6 +48,7 @@ class RecordingControl:
                 raise RuntimeError(f"Cannot start while recording is {self.state}")
             if action == "stop" and self.state != "recording":
                 raise RuntimeError("Phase 1 is not recording")
+            self.webrtc_offer = None
             previous = self.session if action == "start" else None
             if action == "start":
                 self.owner = owner
@@ -89,8 +93,70 @@ class RecordingControl:
                     self.session = command["previous_session"]
                 self.state = "failed"
                 self.error = error
+                self.webrtc_offer = None
             else:
                 self.state = "recording" if action == "start" else "preview"
+
+    def _check_webrtc_session(self, owner, session):
+        if self.owner != owner:
+            raise RuntimeError("Another user owns the current recording")
+        if self.state != "recording" or self.session != session:
+            raise RuntimeError("Recording session is not active")
+
+    def create_webrtc_offer(self, owner, session, sdp):
+        with self.lock:
+            self._check_webrtc_session(owner, session)
+            offer_id = uuid.uuid4().hex
+            self.webrtc_offer = {
+                "id": offer_id, "session": session, "sdp": sdp,
+                "created": time.monotonic(), "answer": None, "error": None,
+            }
+            return offer_id
+
+    def poll_webrtc(self):
+        with self.lock:
+            self.last_seen = time.monotonic()
+            offer = self.webrtc_offer
+            pending = (
+                self.state == "recording" and offer is not None
+                and time.monotonic() - offer["created"] <= WEBRTC_OFFER_TTL_S
+                and offer["answer"] is None and offer["error"] is None
+            )
+            return {
+                "state": self.state,
+                "session": self.session,
+                "offer": {key: offer[key] for key in ("id", "session", "sdp")} if pending else None,
+            }
+
+    def complete_webrtc_offer(self, offer_id, session, sdp, error):
+        with self.lock:
+            offer = self.webrtc_offer
+            if (self.state != "recording" or not offer or offer["id"] != offer_id
+                    or offer["session"] != session or self.session != session
+                    or time.monotonic() - offer["created"] > WEBRTC_OFFER_TTL_S):
+                raise RuntimeError("WebRTC offer is no longer active")
+            if bool(sdp) == bool(error):
+                raise ValueError("Provide either an answer or an error")
+            if offer["answer"] is not None or offer["error"] is not None:
+                if offer["answer"] == sdp and offer["error"] == error:
+                    return
+                raise RuntimeError("WebRTC offer has already been answered")
+            offer["answer"] = sdp
+            offer["error"] = error
+
+    def webrtc_result(self, owner, session, offer_id):
+        with self.lock:
+            self._check_webrtc_session(owner, session)
+            offer = self.webrtc_offer
+            if not offer or offer["id"] != offer_id:
+                raise RuntimeError("WebRTC offer is no longer active")
+            if time.monotonic() - offer["created"] > WEBRTC_OFFER_TTL_S:
+                return {"status": "expired"}
+            if offer["error"] is not None:
+                return {"status": "failed", "error": offer["error"]}
+            if offer["answer"] is not None:
+                return {"status": "answered", "sdp": offer["answer"]}
+            return {"status": "pending"}
 
     def snapshot(self, owner):
         with self.lock:

@@ -18,6 +18,74 @@ from streams import FrameStream
 
 
 class RecordingControlTests(unittest.TestCase):
+    def test_webrtc_signaling_is_authenticated_and_scoped_to_the_recording(self):
+        control = RecordingControl()
+        controller = Mock()
+        controller.session = None
+        controller.phases = {"1": "idle"}
+        with patch.object(server, "controller", controller), \
+             patch.object(server, "recording_control", control), \
+             patch.object(server, "verify_user", return_value="alice"), \
+             patch.dict(os.environ, {"ULTRACLEAR_EDGE_TOKEN": "test-edge"}):
+            http = TestClient(server.app, base_url="https://testserver")
+            user = {"Authorization": "Bearer user-token"}
+            edge = {"X-Edge-Token": "test-edge"}
+            self.assertEqual(http.get("/api/edge/webrtc").status_code, 401)
+            self.assertEqual(http.post("/api/recording/webrtc/offer",
+                                       json={"session": "old", "sdp": "offer"}, headers=user).status_code, 409)
+            control.poll()
+            control.submit("alice", "start")
+            command = control.poll()
+            control.complete(command["id"], None)
+            session = control.session
+            with self.assertRaisesRegex(RuntimeError, "Another user"):
+                control.create_webrtc_offer("bob", session, "offer")
+            response = http.post("/api/recording/webrtc/offer",
+                                 json={"session": session, "sdp": "offer"}, headers=user)
+            self.assertEqual(response.status_code, 200)
+            offer_id = response.json()["id"]
+            offer = http.get("/api/edge/webrtc", headers=edge).json()["offer"]
+            self.assertEqual(offer, {"id": offer_id, "session": session, "sdp": "offer"})
+            self.assertEqual(http.get("/api/edge/webrtc", headers=edge).json()["offer"], offer)
+            self.assertEqual(http.post("/api/edge/webrtc/answer", headers=edge,
+                                       json={"id": offer_id, "session": "old", "sdp": "answer"}).status_code, 409)
+            response = http.post("/api/edge/webrtc/answer", headers=edge,
+                                 json={"id": offer_id, "session": session, "sdp": "answer"})
+            self.assertEqual(response.status_code, 200)
+            result = http.get(f"/api/recording/webrtc/answer/{offer_id}",
+                              params={"session": session}, headers=user).json()
+            self.assertEqual(result, {"status": "answered", "sdp": "answer"})
+            self.assertIsNone(http.get("/api/edge/webrtc", headers=edge).json()["offer"])
+            control.submit("alice", "stop")
+            self.assertEqual(http.get(f"/api/recording/webrtc/answer/{offer_id}",
+                                      params={"session": session}, headers=user).status_code, 409)
+
+    def test_webrtc_poll_keeps_edge_online_while_command_is_running(self):
+        control = RecordingControl()
+        with patch("recording_control.time.monotonic") as clock:
+            clock.return_value = 100
+            control.poll()
+            control.submit("alice", "start")
+            control.accept(control.poll()["id"])
+            clock.return_value = 116
+            self.assertFalse(control.snapshot("alice")["edge_connected"])
+            control.poll_webrtc()
+            self.assertTrue(control.snapshot("alice")["edge_connected"])
+
+    def test_webrtc_offers_expire_and_old_answers_are_rejected(self):
+        control = RecordingControl()
+        control.poll()
+        control.submit("alice", "start")
+        command = control.poll()
+        control.complete(command["id"], None)
+        first = control.create_webrtc_offer("alice", control.session, "first")
+        second = control.create_webrtc_offer("alice", control.session, "second")
+        with self.assertRaisesRegex(RuntimeError, "offer"):
+            control.complete_webrtc_offer(first, control.session, "answer", None)
+        control.webrtc_offer["created"] -= 61
+        self.assertEqual(control.webrtc_result("alice", control.session, second)["status"], "expired")
+        self.assertIsNone(control.poll_webrtc()["offer"])
+
     def test_owner_lifecycle_and_retry_after_failed_start(self):
         control = RecordingControl()
         control.poll()

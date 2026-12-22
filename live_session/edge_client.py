@@ -275,10 +275,16 @@ def main():
 
     client = EdgeClient(args.server, args.session)
     if args.remote_control:
+        from edge_webrtc import EdgeWebRTC
+
+        webrtc = EdgeWebRTC(client, config.CAMERA_FPS)
+        webrtc.start()
         try:
             client.run_remote()
         except KeyboardInterrupt:
             print("\n[edge] Interrupted by user.")
+        finally:
+            webrtc.stop()
         return
     print("Edge client ready. Press Ctrl+C to stop.")
     try:

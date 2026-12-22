@@ -100,6 +100,14 @@ On the edge machine, configure `ULTRACLEAR_EDGE_TOKEN` and run:
 python live_session/edge_client.py --server https://134.149.96.1/edge --remote-control
 ```
 
+The live camera preview uses WebRTC: the cloud carries authenticated signaling, while
+video travels directly from edge to browser, independently of the cloud frame uploads.
+The mobile device and edge need a network route to each other; same Wi-Fi alone
+is insufficient if client isolation or a firewall blocks peer-to-peer UDP. No STUN or
+TURN server is configured, so there is no relay fallback. Allow any mobile browser
+local-network permission prompts. If the preview cannot connect, check the network and
+use **Retry video**; cloud recording and processing continue independently.
+
 For a different deployment, the server address must match its TLS certificate; if it uses
 a private CA, set `REQUESTS_CA_BUNDLE` to that CA's certificate. The edge must
 remain connected during recording. Frames are temporarily buffered on the edge machine's
