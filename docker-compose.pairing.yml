@@ -1,0 +1,9 @@
+services:
+  cloud-server:
+    volumes:
+      - type: bind
+        source: ${ULTRACLEAR_EDGE_CREDENTIALS_FILE:?Set ULTRACLEAR_EDGE_CREDENTIALS_FILE to an existing credentials file}
+        target: /run/ultraclear/edge-credentials.json
+        read_only: true
+    environment:
+      ULTRACLEAR_EDGE_CREDENTIALS_FILE: /run/ultraclear/edge-credentials.json

@@ -105,7 +105,11 @@ class EdgeClient:
         token = os.environ.get("ULTRACLEAR_EDGE_TOKEN")
         if not token:
             raise RuntimeError("ULTRACLEAR_EDGE_TOKEN is not configured")
-        return {"X-Edge-Token": token}
+        headers = {"X-Edge-Token": token}
+        device_id = os.environ.get("ULTRACLEAR_EDGE_DEVICE_ID")
+        if device_id:
+            headers["X-Edge-Id"] = device_id
+        return headers
 
     def start_phase1(self):
         print(f"[edge] Starting Phase 1 for session '{self.session_name}'...")
@@ -233,12 +237,18 @@ class EdgeClient:
             raise ValueError("Remote control requires an HTTPS server URL")
         self._headers()
         completed = {}
+        previous_code = None
         print("[edge] Waiting for recording commands from cloud.")
         while True:
             try:
                 response = requests.get(f"{self.server_url}/api/edge/command", headers=self._headers(), timeout=10)
                 response.raise_for_status()
-                command = response.json()["command"]
+                state = response.json()
+                code = state.get("pairing_code")
+                if code and code != previous_code:
+                    print(f"[edge] Pairing code: {code}")
+                previous_code = code
+                command = state["command"]
                 if command:
                     command_id = command["id"]
                     if command_id not in completed:

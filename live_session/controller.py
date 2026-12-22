@@ -438,10 +438,12 @@ class Controller:
 
     def discard_web_session(self, name):
         """Stop processing and remove only the currently owned web recording."""
-        if not re.fullmatch(r"online/web/[0-9a-f]{32}", name):
+        if not re.fullmatch(r"online/web/(?:[0-9a-f]{32}/phase1/)?[0-9a-f]{32}", name):
             raise ValueError("Invalid web recording session")
         session = session_path(name)
-        if session.parent != (DATA_DIR / "online" / "web").resolve():
+        root = (DATA_DIR / "online" / "web").resolve()
+        relative = Path(name).relative_to("online/web")
+        if session.parent != root / relative.parent:
             raise ValueError("Web session resolves outside its designated directory")
         with self.lock:
             if self.session is None and not session.exists():

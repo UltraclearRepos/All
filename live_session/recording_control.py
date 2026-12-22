@@ -20,6 +20,7 @@ class RecordingControl:
         self.error = None
         self.tickets = {}
         self.webrtc_offer = None
+        self.session_root = None
 
     def issue_ticket(self, owner):
         with self.lock:
@@ -52,7 +53,7 @@ class RecordingControl:
             previous = self.session if action == "start" else None
             if action == "start":
                 self.owner = owner
-                self.session = f"online/web/{uuid.uuid4().hex}"
+                self.session = f"{self.session_root or 'online/web'}/{uuid.uuid4().hex}"
                 self.state = "starting"
             else:
                 self.state = "stopping"

@@ -156,6 +156,18 @@ class CloudPhaseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.controller.discard_web_session("online/other")
 
+    def test_record_again_rejects_symlinked_phase_directory(self):
+        root = Path(self.temp.name) / "online/web"
+        intended = root / ("a" * 32)
+        actual = root / ("b" * 32) / "phase1"
+        intended.mkdir(parents=True)
+        actual.mkdir(parents=True)
+        (intended / "phase1").symlink_to(actual, target_is_directory=True)
+        attempt = "c" * 32
+        self.controller.session = actual / attempt
+        with self.assertRaisesRegex(ValueError, "designated directory"):
+            self.controller.discard_web_session(f"online/web/{'a' * 32}/phase1/{attempt}")
+
     def test_ingested_camera_frame_replaces_cloud_preview(self):
         self.controller.start_cloud_phase1("preview")
         frame = np.zeros((12, 16, 3), dtype=np.uint8)

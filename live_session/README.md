@@ -63,10 +63,10 @@ segmentation postprocessing. CPU processing can take considerably longer.
 
 ## Web-controlled recording
 
-The production web UI controls one edge client. Start begins cloud phase 1 and shows its
+The production web UI controls edge clients. Start begins cloud phase 1 and shows its
 camera stream; Stop finishes input and makes a seekable camera MP4. Record Again stops any
 remaining phase 1 processing and deletes that web recording's data before starting a new
-session. Save & Process waits for phase 1; the 3D view and phase 2 are not started by this
+phase-1 attempt. Save & Process waits for phase 1; the 3D view and phase 2 are not started by this
 button yet. Recording files are under `data/online/web/`.
 
 Before deploying, configure these environment variables without committing their values:
@@ -99,6 +99,52 @@ On the edge machine, configure `ULTRACLEAR_EDGE_TOKEN` and run:
 ```bash
 python live_session/edge_client.py --server https://134.149.96.1/edge --remote-control
 ```
+
+### Pairing multiple edge devices
+
+The existing single-edge configuration remains available without the pairing overlay.
+For multiple devices, an operator must provision a **different strong random secret**
+and a stable ID for each device. Store the ID-to-secret JSON mapping in a private file
+outside the repository, readable only by the cloud operator. For example, the file
+shape is `{"edge-1": "<unique-secret>", "edge-2": "<another-unique-secret>"}`;
+the placeholders are not credentials. Back up and distribute each device's own secret
+through a secure channel. Never commit the file or place it in logs.
+After adding or changing a device, recreate the cloud container with the same two
+Compose files; file replacement may otherwise leave the container reading the old
+bind-mounted file. This resets in-memory pairing state, so first stop all recordings.
+
+Set `ULTRACLEAR_EDGE_CREDENTIALS_FILE` to the file's absolute host path, then start the
+cloud with both Compose files:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.pairing.yml up -d
+```
+
+On each edge machine, set `ULTRACLEAR_EDGE_DEVICE_ID` and `ULTRACLEAR_EDGE_TOKEN` to
+that device's provisioned values. Update `edge_client.py`, `edge_webrtc.py` and
+`streams.py`, install `aiortc`, and start the edge in remote-control mode as above.
+The edge prints an eight-digit, single-use pairing code. A logged-in user enters it
+in the web UI; it expires after five minutes, and failed attempts are limited.
+Each device can be paired to only one user at a time. Saving phase 1 does not end the
+session. **End session** or Logout releases the device; both are blocked until an
+active recording is stopped. Recorded files remain on disk when the device is released.
+Each session has a separate folder and phase-1 attempts are stored beneath it.
+If the login expires, sign in again as the same user before stopping or releasing the
+device. Closing the browser or losing connectivity does not automatically release it.
+
+Pairing and active recording state currently live in one cloud process and are lost on
+restart. Do not restart it during a recording. Concurrent processing is limited by the
+machine's available CPU, GPU and memory; no resource queue is implemented yet.
+
+Public registration requires an invitation. An operator can create a single-use,
+24-hour invitation on the authentication server with:
+
+```bash
+docker exec -it ultraclear-server python create_invitation.py
+```
+
+Treat the printed invitation as a secret and send it to the intended user securely.
+Existing accounts are unaffected.
 
 The live camera preview uses WebRTC: the cloud carries authenticated signaling, while
 video travels directly from edge to browser, independently of the cloud frame uploads.
