@@ -25,10 +25,20 @@ class EdgeWebRTCTests(unittest.IsolatedAsyncioTestCase):
             error = None
             lock = threading.Lock()
             latest_frame = np.full((48, 64, 3), 180, dtype=np.uint8)
+            name = "camera"
+
+        class UltrasoundStream:
+            running = True
+            recording = True
+            error = None
+            lock = threading.Lock()
+            latest_frame = np.full((32, 40), 90, dtype=np.uint8)
+            name = "ultrasound"
 
         class Client:
             server_url = "https://cloud.example"
             camera = Stream()
+            us = UltrasoundStream()
 
             def _headers(self):
                 return {"X-Edge-Token": "test"}
@@ -61,13 +71,16 @@ class EdgeWebRTCTests(unittest.IsolatedAsyncioTestCase):
         async def receive_frame():
             browser = RTCPeerConnection(RTCConfiguration(iceServers=[]))
             browsers.append(browser)
-            track_ready = asyncio.get_running_loop().create_future()
+            tracks_ready = asyncio.get_running_loop().create_future()
+            tracks = []
 
             @browser.on("track")
             def on_track(track):
-                if not track_ready.done():
-                    track_ready.set_result(track)
+                tracks.append(track)
+                if len(tracks) == 2:
+                    tracks_ready.set_result(tracks)
 
+            browser.addTransceiver("video", direction="recvonly")
             browser.addTransceiver("video", direction="recvonly")
             await browser.setLocalDescription(await browser.createOffer())
             session = control.session
@@ -80,16 +93,18 @@ class EdgeWebRTCTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(result["status"], "pending")
                     await asyncio.sleep(0.05)
                 await browser.setRemoteDescription(RTCSessionDescription(sdp=result["sdp"], type="answer"))
-                track = await track_ready
-                return await track.recv()
+                camera, ultrasound = await tracks_ready
+                return await camera.recv(), await ultrasound.recv()
 
         try:
             with patch("edge_webrtc.requests.get", side_effect=get), \
                  patch("edge_webrtc.requests.post", side_effect=post):
                 worker.start()
-                frame = await receive_frame()
+                frame, us_frame = await receive_frame()
                 self.assertEqual((frame.width, frame.height), (64, 48))
                 self.assertGreater(float(frame.to_ndarray(format="bgr24").mean()), 150)
+                self.assertEqual((us_frame.width, us_frame.height), (40, 32))
+                self.assertAlmostEqual(float(us_frame.to_ndarray(format="gray").mean()), 90, delta=10)
                 self.assertGreaterEqual(len(attempts), 2)
                 self.assertEqual(attempts[0], attempts[1])
 
@@ -101,8 +116,9 @@ class EdgeWebRTCTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotEqual(control.session, previous_session)
                 with Client.camera.lock:
                     Client.camera.latest_frame = np.full((48, 64, 3), 30, dtype=np.uint8)
-                frame = await receive_frame()
+                frame, us_frame = await receive_frame()
                 self.assertLess(float(frame.to_ndarray(format="bgr24").mean()), 60)
+                self.assertAlmostEqual(float(us_frame.to_ndarray(format="gray").mean()), 90, delta=10)
 
                 control.submit("alice", "stop")
                 await asyncio.to_thread(worker.stop)

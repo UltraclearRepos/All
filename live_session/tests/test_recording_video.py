@@ -9,55 +9,70 @@ import numpy as np
 from recording_video import build_camera_video
 
 
+def write_frames(session, source, samples):
+    source = session / source
+    (source / "frames").mkdir(parents=True)
+    (source / "timestamps").mkdir()
+    for index, (timestamp, value) in enumerate(samples):
+        image = np.full((20, 32, 3), value, dtype=np.uint8)
+        if not cv2.imwrite(str(source / "frames" / f"{index:06}.png"), image):
+            raise RuntimeError("Could not write test frame")
+        (source / "timestamps" / f"{index:06}.csv").write_text(str(timestamp))
+
+
 class RecordingVideoTests(unittest.TestCase):
-    def test_seekable_video_is_created_from_timed_frames(self):
+    def test_video_synchronizes_streams_with_different_start_times_and_rates(self):
         with tempfile.TemporaryDirectory() as directory:
             session = Path(directory)
-            source = session / "input/camera/mapping"
-            for name in ("frames", "timestamps"):
-                (source / name).mkdir(parents=True)
-            for i, timestamp in enumerate((10.0, 10.5, 11.0)):
-                frame = np.full((20, 31, 3), i * 100, dtype=np.uint8)
-                self.assertTrue(cv2.imwrite(str(source / "frames" / f"{i:06}.png"), frame))
-                (source / "timestamps" / f"{i:06}.csv").write_text(str(timestamp))
-
+            write_frames(session, "input/camera/mapping", [(10.0, 60), (10.4, 180), (11.0, 180)])
+            write_frames(session, "input/us", [(10.2, 100), (10.7, 220), (11.0, 220)])
             video = build_camera_video(session)
             info = subprocess.run(
                 ["ffprobe", "-v", "error", "-show_entries", "format=duration",
                  "-of", "default=noprint_wrappers=1:nokey=1", str(video)],
                 capture_output=True, text=True, check=True,
             )
-            self.assertGreater(float(info.stdout), 0.9)
+            self.assertGreater(float(info.stdout), 1.0)
             capture = cv2.VideoCapture(str(video))
             try:
                 self.assertTrue(capture.isOpened())
-                self.assertTrue(capture.read()[0])
-                capture.set(cv2.CAP_PROP_POS_MSEC, 500)
-                self.assertTrue(capture.read()[0])
+                for position, left, right in ((80, 60, 0), (280, 60, 100),
+                                              (520, 180, 100), (800, 180, 220)):
+                    capture.set(cv2.CAP_PROP_POS_MSEC, position)
+                    ok, frame = capture.read()
+                    self.assertTrue(ok)
+                    self.assertAlmostEqual(float(frame[240, 320].mean()), left, delta=12)
+                    self.assertAlmostEqual(float(frame[240, 960].mean()), right, delta=12)
             finally:
                 capture.release()
 
-    def test_no_frames_fails_without_creating_video(self):
-        with tempfile.TemporaryDirectory() as directory:
-            with self.assertRaisesRegex(ValueError, "No camera frames"):
-                build_camera_video(directory)
-            self.assertFalse((Path(directory) / "camera_recording.mp4").exists())
-
-    def test_single_frame_and_invalid_timestamp(self):
+    def test_missing_and_invalid_streams_fail_without_creating_video(self):
         with tempfile.TemporaryDirectory() as directory:
             session = Path(directory)
-            source = session / "input/camera/mapping"
-            (source / "frames").mkdir(parents=True)
-            (source / "timestamps").mkdir()
-            cv2.imwrite(str(source / "frames/000000.png"), np.zeros((20, 20, 3), dtype=np.uint8))
-            timestamp = source / "timestamps/000000.csv"
-            timestamp.write_text("nan")
-            with self.assertRaisesRegex(ValueError, "Invalid camera timestamp"):
+            with self.assertRaisesRegex(ValueError, "No camera frames"):
                 build_camera_video(session)
-            timestamp.write_text("10")
-            video = build_camera_video(session)
-            capture = cv2.VideoCapture(str(video))
+            write_frames(session, "input/camera/mapping", [(10.0, 20)])
+            with self.assertRaisesRegex(ValueError, "No ultrasound frames"):
+                build_camera_video(session)
+            write_frames(session, "input/us", [(10.0, 30)])
+            timestamp = session / "input/us/timestamps/000000.csv"
+            timestamp.write_text("nan")
+            with self.assertRaisesRegex(ValueError, "Invalid ultrasound timestamp"):
+                build_camera_video(session)
+            self.assertFalse((session / "camera_recording.mp4").exists())
+
+    def test_ultrasound_starts_first_and_camera_ends_first(self):
+        with tempfile.TemporaryDirectory() as directory:
+            session = Path(directory)
+            write_frames(session, "input/camera/mapping", [(10.2, 80), (10.4, 80)])
+            write_frames(session, "input/us", [(10.0, 160), (10.8, 160)])
+            capture = cv2.VideoCapture(str(build_camera_video(session)))
             try:
-                self.assertTrue(capture.read()[0])
+                for position, left in ((80, 0), (280, 80), (600, 0)):
+                    capture.set(cv2.CAP_PROP_POS_MSEC, position)
+                    ok, frame = capture.read()
+                    self.assertTrue(ok)
+                    self.assertAlmostEqual(float(frame[240, 320].mean()), left, delta=12)
+                    self.assertAlmostEqual(float(frame[240, 960].mean()), 160, delta=12)
             finally:
                 capture.release()

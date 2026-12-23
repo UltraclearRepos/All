@@ -39,6 +39,7 @@ from controller import Controller, session_path  # noqa: E402
 from device_registry import DeviceRegistry  # noqa: E402
 from recording_control import RecordingControl  # noqa: E402
 from recording_video import build_camera_video  # noqa: E402
+from turn_credentials import ice_servers  # noqa: E402
 import requests  # noqa: E402
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -354,6 +355,19 @@ def recording_webrtc_offer(offer: WebRTCOffer, authorization: str = Header(defau
         return {"id": offer_id}
 
 
+@app.get("/api/recording/webrtc/config")
+def recording_webrtc_config(session: str, authorization: str = Header(default="")):
+    owner = verify_user(authorization)
+    with device_registry.lock:
+        control, _ = user_context(owner)
+        run_action(control._check_webrtc_session, owner, session)
+        try:
+            servers = ice_servers()
+        except (OSError, RuntimeError) as exc:
+            raise HTTPException(status_code=503, detail="TURN configuration unavailable") from exc
+        return {"iceServers": servers}
+
+
 @app.get("/api/recording/webrtc/answer/{offer_id}")
 def recording_webrtc_answer(offer_id: str, session: str, authorization: str = Header(default="")):
     owner = verify_user(authorization)
@@ -433,7 +447,15 @@ def edge_webrtc(x_edge_token: str = Header(default="", alias="X-Edge-Token"),
                 x_edge_id: str = Header(default="", alias="X-Edge-Id")):
     device_id = verify_edge(x_edge_token, x_edge_id)
     control, _ = edge_context(device_id)
-    return control.poll_webrtc()
+    state = control.poll_webrtc()
+    if state["offer"]:
+        try:
+            servers = ice_servers()
+        except (OSError, RuntimeError) as exc:
+            raise HTTPException(status_code=503, detail="TURN configuration unavailable") from exc
+        if servers:
+            state["offer"]["ice_servers"] = servers
+    return state
 
 
 @app.post("/api/edge/webrtc/answer")

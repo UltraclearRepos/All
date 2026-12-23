@@ -322,7 +322,8 @@ class RecordingControlTests(unittest.TestCase):
                 try:
                     ok, frame = capture.read()
                     self.assertTrue(ok)
-                    self.assertGreater(float(frame.mean()), 180)
+                    self.assertGreater(float(frame[240, 320].mean()), 180)
+                    self.assertGreater(float(frame[240, 960].mean()), 180)
                 finally:
                     capture.release()
                 http.post("/api/recording/ticket", headers=user_headers)

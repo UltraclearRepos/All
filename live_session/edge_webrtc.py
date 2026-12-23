@@ -1,4 +1,4 @@
-"""Publish the recording camera directly to the browser over WebRTC."""
+"""Publish the recording camera and ultrasound directly to the browser over WebRTC."""
 
 import asyncio
 import threading
@@ -6,7 +6,7 @@ import time
 from fractions import Fraction
 
 import requests
-from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription, VideoStreamTrack
+from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSessionDescription, VideoStreamTrack
 from aiortc.exceptions import InternalError, InvalidAccessError, InvalidStateError, OperationError
 from aiortc.mediastreams import MediaStreamError
 from av import VideoFrame
@@ -35,7 +35,7 @@ class CameraVideoTrack(VideoStreamTrack):
         if self.origin is None:
             self.origin = now
         self.next_frame = now + self.interval
-        video = VideoFrame.from_ndarray(frame, format="bgr24")
+        video = VideoFrame.from_ndarray(frame, format="gray" if frame.ndim == 2 else "bgr24")
         video.pts = int((now - self.origin) * 90000)
         video.time_base = Fraction(1, 90000)
         return video
@@ -68,14 +68,19 @@ class EdgeWebRTC:
         return response.json()
 
     async def _answer(self, offer):
-        stream = self.client.camera
-        if not stream.running or not stream.recording or stream.error:
-            raise RuntimeError("The edge camera is not recording")
-        peer = RTCPeerConnection(RTCConfiguration(iceServers=[]))
+        for stream in (self.client.camera, self.client.us):
+            if not stream.running or not stream.recording or stream.error:
+                raise RuntimeError(f"The edge {stream.name} is not recording")
+        servers = [
+            RTCIceServer(urls=item["urls"], username=item["username"], credential=item["credential"])
+            for item in offer.get("ice_servers", [])
+        ]
+        peer = RTCPeerConnection(RTCConfiguration(iceServers=servers))
         completed = False
         try:
             await peer.setRemoteDescription(RTCSessionDescription(sdp=offer["sdp"], type="offer"))
-            peer.addTrack(CameraVideoTrack(stream, self.fps))
+            peer.addTrack(CameraVideoTrack(self.client.camera, self.fps))
+            peer.addTrack(CameraVideoTrack(self.client.us, self.fps))
             await peer.setLocalDescription(await peer.createAnswer())
             completed = True
             return peer, peer.localDescription.sdp

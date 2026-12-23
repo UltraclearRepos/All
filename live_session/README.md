@@ -64,7 +64,10 @@ segmentation postprocessing. CPU processing can take considerably longer.
 ## Web-controlled recording
 
 The production web UI controls edge clients. Start begins cloud phase 1 and shows its
-camera stream; Stop finishes input and makes a seekable camera MP4. Record Again stops any
+camera and ultrasound streams side by side; Stop finishes input and makes one seekable
+MP4 with both views. The video aligns their recorded capture timestamps on a 25 FPS
+timeline; a view is black before its first frame or after its last frame. Missing or
+invalid frames fail video creation rather than silently dropping a view. Record Again stops any
 remaining phase 1 processing and deletes that web recording's data before starting a new
 phase-1 attempt. Save & Process waits for phase 1; the 3D view and phase 2 are not started by this
 button yet. Recording files are under `data/online/web/`.
@@ -146,13 +149,50 @@ docker exec -it ultraclear-server python create_invitation.py
 Treat the printed invitation as a secret and send it to the intended user securely.
 Existing accounts are unaffected.
 
-The live camera preview uses WebRTC: the cloud carries authenticated signaling, while
-video travels directly from edge to browser, independently of the cloud frame uploads.
-The mobile device and edge need a network route to each other; same Wi-Fi alone
-is insufficient if client isolation or a firewall blocks peer-to-peer UDP. No STUN or
-TURN server is configured, so there is no relay fallback. Allow any mobile browser
-local-network permission prompts. If the preview cannot connect, check the network and
-use **Retry video**; cloud recording and processing continue independently.
+The live camera and ultrasound previews use two tracks in one WebRTC connection: the
+cloud carries authenticated signaling, while video travels independently of the cloud
+frame uploads. Both the web app and edge client must be updated together. With TURN
+configured, WebRTC can relay video when direct connectivity is unavailable. The cloud
+issues separate temporary TURN credentials to the browser and edge for each offer.
+Allow any mobile browser local-network permission prompts. If the preview cannot connect,
+check connectivity and use **Retry video**; recording and processing continue independently.
+
+### TURN deployment
+
+The optional coturn service and cloud overlay share a secret file outside the repository.
+On the cloud host, create a 64-character hexadecimal secret, restrict access to it, and
+set the host's public and private IPv4 addresses:
+
+```bash
+mkdir -p ~/.config/ultraclear/turn
+umask 077
+(set -C; openssl rand -hex 32 > ~/.config/ultraclear/turn/secret)
+export ULTRACLEAR_TURN_SECRET_FILE="$HOME/.config/ultraclear/turn/secret"
+export ULTRACLEAR_TURN_PUBLIC_IP=134.149.96.1
+export ULTRACLEAR_TURN_PRIVATE_IP=172.16.0.4  # replace if this host's private IP differs
+```
+
+Keep the secret private and back it up securely. Do not regenerate it when restarting
+only one service: coturn and cloud must use the same secret. Recreate both services
+after rotating or replacing the file. Start coturn from the web repository and include
+the TURN overlay whenever recreating the cloud service:
+
+```bash
+cd ~/app/ultraclear_web
+docker compose -f docker-compose.turn.yaml up -d
+cd ~/All
+docker compose -f docker-compose.yml -f docker-compose.turn.yml up -d
+```
+
+For multiple-device deployments, also include `-f docker-compose.pairing.yml` and the
+pairing environment when starting cloud. Preserve the existing edge configuration and
+stop recordings before recreating cloud, because its session state is in memory.
+Open inbound port 3478 over UDP and TCP and ports 49160–49260 over UDP on all relevant
+cloud network security groups and host firewalls. Configure coturn's public/private IPs
+for the actual deployment. TURN currently uses UDP or TCP without TURN TLS/DTLS; networks
+that require TURN over TLS are not supported. The edge needs the current
+`live_session/edge_webrtc.py` and `aiortc` installed; rebuild and redeploy the production
+web frontend as well.
 
 For a different deployment, the server address must match its TLS certificate; if it uses
 a private CA, set `REQUESTS_CA_BUNDLE` to that CA's certificate. The edge must

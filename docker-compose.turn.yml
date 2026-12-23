@@ -1,0 +1,10 @@
+services:
+  cloud-server:
+    volumes:
+      - type: bind
+        source: ${ULTRACLEAR_TURN_SECRET_FILE:?Set ULTRACLEAR_TURN_SECRET_FILE to the TURN secret file}
+        target: /run/ultraclear/turn-secret
+        read_only: true
+    environment:
+      ULTRACLEAR_TURN_SECRET_FILE: /run/ultraclear/turn-secret
+      ULTRACLEAR_TURN_URL: turn:${ULTRACLEAR_TURN_PUBLIC_IP:?Set ULTRACLEAR_TURN_PUBLIC_IP}:3478
