@@ -137,6 +137,7 @@ function render(status) {
 
   $("streamCamera").innerHTML = streamText("camera", status.streams.camera);
   $("streamUs").innerHTML = streamText("us", status.streams.us);
+  $("streamNeedle").innerHTML = streamText("needle", status.streams.needle);
   $("streamDetector").innerHTML = streamText("detector", detector);
   $("currentSession").textContent = status.session || "";
   for (const [name, id] of [["camera", "Camera"], ["us", "Us"]]) {
@@ -216,15 +217,47 @@ function createProbeModel() {
   return model;
 }
 
-// world = map frame; in the probe-frame view its matrix is the inverse probe pose.
-const world = new THREE.Group();
-world.matrixAutoUpdate = false;
-scene.add(world);
+// Needle in the probe frame: created pointing along +y with the tip in the origin, then placed
+// by updateNeedle(). The marker plate sits on its top; the guide is where the tip starts.
+const NEEDLE_LENGTH_MM = 120;  // for drawing only
+const needleMaterial = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.4 });
+const needle = new THREE.Group();
+{
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 0.8, NEEDLE_LENGTH_MM - 6, 12), needleMaterial);
+  shaft.position.y = -6 - (NEEDLE_LENGTH_MM - 6) / 2;
+  const tip = new THREE.Mesh(new THREE.ConeGeometry(0.8, 6, 12), needleMaterial);
+  tip.position.y = -3;  // the cone points to +y
+  const plate = new THREE.Mesh(new THREE.BoxGeometry(20, 20, 1), new THREE.MeshStandardMaterial({ color: 0xf1f5f9 }));
+  plate.position.y = -NEEDLE_LENGTH_MM;
+  needle.add(shaft, tip, plate);
+}
+const needleGuide = new THREE.Mesh(
+  new THREE.TorusGeometry(2.5, 0.8, 10, 24),
+  new THREE.MeshStandardMaterial({ color: 0x64748b }),
+);
+needle.visible = needleGuide.visible = false;
+
+function updateNeedle(data) {
+  needle.visible = needleGuide.visible = Boolean(data);
+  view.needle = data;
+  if (!data) return;
+  const direction = new THREE.Vector3(...data.direction_probe);
+  needle.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction);
+  needle.position.fromArray(data.tip_probe);
+  needleGuide.position.fromArray(data.guide_probe);
+  needleGuide.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), direction);  // ring around the needle
+}
+
+function needleText(data) {
+  return `needle ${data.displacement_mm >= 0 ? "+" : ""}${data.displacement_mm.toFixed(1)} mm, ${data.angle_deg.toFixed(1)}°`;
+}
+
+// Scene coordinates = map frame.
 const surfaces = new THREE.Group();
 const probe = new THREE.Group();
 probe.matrixAutoUpdate = false;
 probe.visible = false;
-probe.add(createProbeModel());
+probe.add(createProbeModel(), needle, needleGuide);
 const trail = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.7 }));
 const earlierSources = new THREE.Group();
 const latestSource = new THREE.Group();
@@ -236,13 +269,12 @@ latestSource.add(
   ),
 );
 latestSource.visible = false;
-world.add(surfaces, probe, trail, earlierSources, latestSource);
+scene.add(surfaces, probe, trail, earlierSources, latestSource);
 
 const view = {
-  mode: "map",
   controls: null,
-  pose: null,          // THREE.Matrix4 of the last valid pose
-  poseInfo: null,
+  poseInfo: null,      // last tracked probe pose
+  needle: null,        // needle data of the last scene poll
   surfaceVersion: -1,
   sourceCount: -1,
   fitted: false,
@@ -264,38 +296,15 @@ function contentBounds() {
 }
 
 function resetView() {
-  if (view.mode === "probe") {
-    // Probe x to the right, probe y (into tissue) down, like the US image; looking along +z.
-    createControls(new THREE.Vector3(0, -1, 0));
-    camera.position.set(0, 35, -250);
-    view.controls.target.set(0, 35, 0);
-  } else {
-    createControls(new THREE.Vector3(0, 1, 0));
-    world.updateMatrixWorld(true);
-    const sphere = contentBounds() || new THREE.Sphere(new THREE.Vector3(), 100);
-    const radius = Math.max(sphere.radius, 30);
-    camera.position.copy(sphere.center).add(new THREE.Vector3(1.2, 0.9, 1.6).multiplyScalar(radius * 1.6));
-    view.controls.target.copy(sphere.center);
-  }
+  createControls(new THREE.Vector3(0, 1, 0));
+  scene.updateMatrixWorld(true);
+  const sphere = contentBounds() || new THREE.Sphere(new THREE.Vector3(), 100);
+  const radius = Math.max(sphere.radius, 30);
+  camera.position.copy(sphere.center).add(new THREE.Vector3(1.2, 0.9, 1.6).multiplyScalar(radius * 1.6));
+  view.controls.target.copy(sphere.center);
   view.controls.update();
 }
 
-function applyMode() {
-  const inverse = view.mode === "probe" && view.pose ? view.pose.clone().invert() : new THREE.Matrix4();
-  world.matrix.copy(inverse);
-  world.matrixWorldNeedsUpdate = true;
-}
-
-function setMode(mode) {
-  view.mode = mode;
-  $("modeMap").classList.toggle("active", mode === "map");
-  $("modeProbe").classList.toggle("active", mode === "probe");
-  applyMode();
-  resetView();
-}
-
-$("modeMap").onclick = () => setMode("map");
-$("modeProbe").onclick = () => setMode("probe");
 $("resetView").onclick = resetView;
 $("showTrail").onchange = () => (trail.visible = $("showTrail").checked);
 $("showEarlier").onchange = () => (earlierSources.visible = $("showEarlier").checked);
@@ -375,18 +384,17 @@ async function pollScene() {
     trail.geometry = new THREE.BufferGeometry().setAttribute(
       "position", new THREE.Float32BufferAttribute(data.trail.flat(), 3));
     if (data.pose) {
-      view.pose = new THREE.Matrix4().set(...data.pose.T_map_probe.flat());
-      probe.matrix.copy(view.pose);
+      probe.matrix.set(...data.pose.T_map_probe.flat());
       probe.matrixWorldNeedsUpdate = true;
       probe.visible = true;
     } else {
-      probe.visible = false;
+      probe.visible = false;  // with the needle, which is only known relative to the probe
     }
+    updateNeedle(data.needle);
     view.poseInfo = data.pose;
     updateSources(data.sources);
     renderVolumes(data.volumes);
-    applyMode();
-    if (!view.fitted && view.mode === "map" && contentBounds()) {
+    if (!view.fitted && contentBounds()) {
       view.fitted = true;
       resetView();
     }
@@ -398,13 +406,12 @@ async function pollScene() {
 }
 
 function updateHud() {
-  const lines = [`${view.mode === "map" ? "map frame" : "probe frame"}  ·  drag: rotate, right-drag: pan, wheel: zoom`];
+  const lines = ["drag: rotate, right-drag: pan, wheel: zoom"];
   if (!surfaces.children.length) lines.push("no US reconstruction yet");
   if (view.poseInfo) {
     lines.push(`pose ${new Date(view.poseInfo.timestamp * 1000).toLocaleTimeString()}${view.poseInfo.valid ? "" : "  LOST"}`);
-  } else if (view.mode === "probe") {
-    lines.push("no tracked pose yet");
   }
+  if (view.needle) lines.push(needleText(view.needle));
   $("hud").textContent = lines.join("\n");
 }
 

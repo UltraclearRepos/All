@@ -16,6 +16,12 @@ CAMERA_FPS = settings.CAMERA_FPS
 CAMERA_FOURCC = settings.CAMERA_FOURCC
 CAMERA_FOCUS = settings.CAMERA_FOCUS
 
+# Needle camera (phase 2). Size and focus are fixed: Needle_tracking/calibration holds only for them.
+NEEDLE_CAMERA_USB_PORT = settings.NEEDLE_CAMERA_USB_PORT
+NEEDLE_CAMERA_WIDTH = 640
+NEEDLE_CAMERA_HEIGHT = 480
+NEEDLE_CAMERA_FOCUS = 50
+
 # Ultrasound (Telemed usgfw2 wrapper)
 USG_DLL_PATH = settings.USG_DLL_PATH
 USG_POLL_S = 0.03          # pause between two frames read from the DLL (as in uclr_acquisition)

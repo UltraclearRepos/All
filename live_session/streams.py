@@ -1,6 +1,7 @@
 """Data streams written straight into the input/ folders of a session (no raw/ recording).
 
     camera    input/camera/<mapping|tracking>/frames/*.png + timestamps/*.csv
+    needle    input/camera/needle/frames/*.png + timestamps/*.csv (second camera, phase 2)
     US        input/us/<mapping|tracking>/frames/*.png (grayscale, sides cropped as unpack_us.py)
               + timestamps/*.csv
     detector  input/detector/<timestamp>.csv, one file per measurement (as unpack_detector.py),
@@ -20,6 +21,7 @@ import os
 import queue
 import threading
 import time
+import winreg
 from ctypes import POINTER, c_int32, c_uint32
 from pathlib import Path
 
@@ -47,6 +49,53 @@ def write_measurement(directory, timestamp, counts, window_s):
         writer.writerow([*(f"D{i + 1}" for i in range(DETECTOR_COUNT)), "window_s"])
         writer.writerow([*counts, round(window_s, 6)])
     os.replace(temporary_path, path)
+
+
+# ------------------------------------------------------------------ cameras
+def camera_usb_port(camera):
+    """USB port of an enumerated camera, e.g. "0000.0014.0000.003" (hub ports follow as .004 ...),
+    None for a virtual camera. Two cameras of the same model have the same name and can have the
+    same serial number; only the port tells them apart."""
+    # path \\?\usb#vid_0ede&pid_8093&mi_00#6&1a01ccc3&0&0000#{...} = registry key USB\vid_...\6&1a01ccc3&0&0000
+    parts = (camera.path or "").split("#")
+    if len(parts) < 3 or not parts[0].lower().endswith("usb"):
+        return None
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
+                            rf"SYSTEM\CurrentControlSet\Enum\USB\{parts[1]}\{parts[2]}") as key:
+            port = winreg.QueryValueEx(key, "LocationInformation")[0]
+    except OSError:
+        return None
+    while port.endswith(".000"):
+        port = port[:-len(".000")]
+    return port
+
+
+def describe_cameras(cameras):
+    return ", ".join(f"'{camera.name}' (USB port {camera_usb_port(camera) or '-'})" for camera in cameras) or "none"
+
+
+def find_probe_camera(cameras):
+    """The only camera named CAMERA_NAME, leaving out the needle camera."""
+    needle_port = config.NEEDLE_CAMERA_USB_PORT
+    found = [camera for camera in cameras if camera.name.lower() == config.CAMERA_NAME.lower()
+             and (needle_port is None or camera_usb_port(camera) != needle_port)]
+    if len(found) == 1:
+        return found[0]
+    problem = "not found" if not found else (
+        f"found {len(found)} times: set NEEDLE_CAMERA_USB_PORT in settings.py to the port of the needle camera")
+    raise RuntimeError(f"Camera '{config.CAMERA_NAME}' {problem}; available cameras: {describe_cameras(cameras)}")
+
+
+def find_needle_camera(cameras):
+    """The camera in the USB port NEEDLE_CAMERA_USB_PORT."""
+    port = config.NEEDLE_CAMERA_USB_PORT
+    if port is None:
+        raise RuntimeError("NEEDLE_CAMERA_USB_PORT is not set in settings.py")
+    for camera in cameras:
+        if camera_usb_port(camera) == port:
+            return camera
+    raise RuntimeError(f"No camera in USB port {port}; available cameras: {describe_cameras(cameras)}")
 
 
 # ------------------------------------------------------------------ frame streams
@@ -167,43 +216,39 @@ class FrameStream:
 
 
 class CameraStream(FrameStream):
-    name = "camera"
+    """A USB camera; find_camera picks it from the connected ones (indices change when cameras are plugged in)."""
+
     BACKENDS = {"dshow": cv2.CAP_DSHOW, "msmf": cv2.CAP_MSMF}
 
-    @staticmethod
-    def _find_index(name, backend):
-        """Index of the only connected camera with this name (indices change when cameras are plugged in)."""
-        cameras = enumerate_cameras(backend)
-        indices = [camera.index for camera in cameras if camera.name.lower() == name.lower()]
-        if len(indices) != 1:
-            problem = "not found" if not indices else f"found {len(indices)} times"
-            available = ", ".join(f"'{camera.name}'" for camera in cameras) or "none"
-            raise RuntimeError(f"Camera '{name}' {problem}; available cameras: {available}")
-        return indices[0]
+    def __init__(self, name, find_camera, width, height, focus):
+        super().__init__()
+        self.name = name
+        self.find_camera = find_camera
+        self.width, self.height, self.focus = width, height, focus
 
     def _open(self):
         backend = self.BACKENDS[config.CAMERA_BACKEND]
-        capture = cv2.VideoCapture(self._find_index(config.CAMERA_NAME, backend), backend)
+        camera = self.find_camera(enumerate_cameras(backend))
+        capture = cv2.VideoCapture(camera.index, backend)
         if not capture.isOpened():
-            raise RuntimeError(f"Camera '{config.CAMERA_NAME}' could not be opened")
+            raise RuntimeError(f"Camera '{camera.name}' could not be opened")
         if config.CAMERA_FOURCC:
             capture.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*config.CAMERA_FOURCC))
-        capture.set(cv2.CAP_PROP_FRAME_WIDTH, config.CAMERA_WIDTH)
-        capture.set(cv2.CAP_PROP_FRAME_HEIGHT, config.CAMERA_HEIGHT)
+        capture.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
+        capture.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
         capture.set(cv2.CAP_PROP_FPS, config.CAMERA_FPS)
-        if config.CAMERA_FOCUS is not None:
+        if self.focus is not None:
             capture.set(cv2.CAP_PROP_AUTOFOCUS, 0)
-            capture.set(cv2.CAP_PROP_FOCUS, config.CAMERA_FOCUS)
+            capture.set(cv2.CAP_PROP_FOCUS, self.focus)
         ok, frame = capture.read()
         if not ok:
             capture.release()
             raise RuntimeError("Camera gives no frames")
         height, width = frame.shape[:2]
-        if (width, height) != (config.CAMERA_WIDTH, config.CAMERA_HEIGHT):
+        if (width, height) != (self.width, self.height):
             capture.release()
-            raise RuntimeError(f"Camera gives {width}x{height}, expected "
-                               f"{config.CAMERA_WIDTH}x{config.CAMERA_HEIGHT}")
-        print(f"[camera] {config.CAMERA_NAME}: {width}x{height} "
+            raise RuntimeError(f"Camera gives {width}x{height}, expected {self.width}x{self.height}")
+        print(f"[{self.name}] {camera.name} (USB port {camera_usb_port(camera)}): {width}x{height} "
               f"@ {capture.get(cv2.CAP_PROP_FPS):g} FPS")
         self.capture = capture
 

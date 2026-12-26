@@ -10,10 +10,11 @@ Sessions live in All/data/<session>/.
     stage "mapping"       build_map --watch --no-videos  ||  segment --watch     (input/camera/mapping, input/us/mapping)
     stage "attach_poses"  mapping poses interpolated to the US timestamps
     stage "reconstruct"   3D reconstruction of the segmentation + surface meshes (no napari window)
-    stage "tracking"      track_on_map --watch --no-videos  ||  reconstruct_gamma --watch
-                          (input/camera/tracking, input/detector; tracking takes the newest
-                          frame, gamma ends with input/detector/finished; both add to
-                          the results of earlier runs, so phase 2 resumes)
+    stage "tracking"      track_on_map --watch --no-videos  ||  reconstruct_gamma --watch  ||  track_needle --watch
+                          (input/camera/tracking, input/detector, input/camera/needle; probe and
+                          needle tracking take the newest frame, gamma ends with
+                          input/detector/finished; all add to the results of earlier runs, so
+                          phase 2 resumes)
 
 Used by live_session/: OnlineSession(session) builds the stage map once,
 .run_stage("tracking") runs one stage.
@@ -38,10 +39,12 @@ ATTACH_POSES_SCRIPT = ALL_DIR / "US_reconstruction" / "scripts" / "attach_poses.
 RECONSTRUCT_SCRIPT = ALL_DIR / "US_reconstruction" / "scripts" / "reconstruct_segmentation.py"
 TRACK_ON_MAP_SCRIPT = ALL_DIR / "IMU_Camera_Tracking" / "Camera" / "3D" / "scripts" / "track_on_map.py"
 GAMMA_SCRIPT = ALL_DIR / "gamma_reconstruction_Robin" / "scripts" / "reconstruct_gamma.py"
+TRACK_NEEDLE_SCRIPT = ALL_DIR / "Needle_tracking" / "track_needle.py"
 
 # Session folders, relative to the session root.
 CAMERA_MAPPING_DIR = Path("input/camera/mapping")  # frames/*.png + timestamps/*.csv, written live
 CAMERA_TRACKING_DIR = Path("input/camera/tracking")  # frames after the mapping pass, written live
+CAMERA_NEEDLE_DIR = Path("input/camera/needle")    # frames of the needle camera in phase 2, written live
 US_MAPPING_DIR = Path("input/us/mapping")          # frames/*.png + timestamps/*.csv, written live
 US_TRACKING_DIR = Path("input/us/tracking")        # US frames of phase 2, written live (not processed yet)
 DETECTOR_DIR = Path("input/detector")              # <timestamp>.csv, one detector measurement per file
@@ -51,6 +54,7 @@ US_SEGMENTATION_DIR = Path("us/segmentation")      # us_labels.npz (2D, no poses
 US_POSED_DIR = Path("us/posed")                    # labels.h5 (2D labels + poses), pose_matching.csv
 US_RECONSTRUCTION_DIR = Path("us/reconstruction")  # thyroid_labels.npz (3D, map frame) + surfaces/
 GAMMA_DIR = Path("gamma/reconstruction")           # results/<timestamp>.json (source, map frame), plots/, pose_matching.csv
+NEEDLE_DIR = Path("needle/tracking")               # needle.csv: needle displacement, angle and tip per frame (probe frame)
 LOGS_DIR = Path("logs")                            # <step>.log for every step
 SUMMARY_FILE = Path("session.json")                # status, duration, command and log of every step
 FINISHED_MARKER = "finished"                       # <input folder>/finished: the recording into it is over
@@ -139,6 +143,11 @@ class OnlineSession:
                     "--poses-dir", session / TRACKING_DIR / "poses",
                     "--output-dir", session / GAMMA_DIR,
                     "--surfaces-dir", session / US_RECONSTRUCTION_DIR / "surfaces",
+                    "--watch",
+                ]),
+                ("track_needle", TRACK_NEEDLE_SCRIPT, [
+                    "--input-dir", session / CAMERA_NEEDLE_DIR,
+                    "--output-dir", session / NEEDLE_DIR,
                     "--watch",
                 ]),
             ],

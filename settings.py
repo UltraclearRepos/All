@@ -5,6 +5,7 @@ The components read them through their own configs, which keep the algorithm par
     IMU_Camera_Tracking/Camera/3D/config_orchestrator.py     mapping and tracking
     US_reconstruction/config_orchestrator.py                 US segmentation and reconstruction
     gamma_reconstruction_Robin/scripts/reconstruct_gamma.py  gamma source
+    Needle_tracking/needle_displacement.py                   needle tracking
 """
 
 # ==================================================================================================
@@ -46,6 +47,20 @@ CAMERA_ROTATION_IN_PROBE_DEG = (0.0, 0.0, 0.0)
 CAMERA_POSITION_IN_PROBE_MM = (0.0, -10.0, 10.5)
 
 # ==================================================================================================
+#  NEEDLE CAMERA  (live app phase 2, needle tracking)
+# ==================================================================================================
+
+# The second camera, on the needle guide. It is the same model as the probe camera and has the same
+# name, so it is recognised by the USB port it is plugged into (keep it in the same port).
+# live_session/list_cameras.py prints the port of every connected camera, e.g. "0000.0014.0000.003".
+# None = no needle camera: phase 2 runs without the needle.
+NEEDLE_CAMERA_USB_PORT = None
+
+# Needle guide (needle tip at the start of phase 2) in probe axes [mm]: x along the array, y into
+# the tissue. The needle goes from here towards the middle of the probe, in the US plane.
+NEEDLE_GUIDE_IN_PROBE_MM = (32.0, -10.0, 0.0)
+
+# ==================================================================================================
 #  ULTRASOUND  (live app, segmentation, reconstruction)
 # ==================================================================================================
 
@@ -60,7 +75,7 @@ US_DEPTH_MM = 70.0          # depth set on the scanner; pixel size = depth / 512
 
 # --- Segmentation ---------------------------------------------------------------------------------
 # Checkpoint in US_reconstruction/models/segmentation (not in git).
-SEGMENTATION_MODEL = "best-epoch=173.ckpt"
+SEGMENTATION_MODEL = "online_session_1_5_best-epoch=190.ckpt"
 SEGMENTATION_TASKS = ["thyroid", "nodule"]  # either or both; labels thyroid=1, nodule=2
 
 # ==================================================================================================

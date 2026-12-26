@@ -9,13 +9,12 @@ starts, `run_stage(name)` runs one stage (every step is a script process).
 |---|---|---|
 | Start phase 1 | camera → `input/camera/mapping`, US → `input/us/mapping` | `mapping` (build_map + segment, `--watch`) |
 | End phase 1 | streams stop, `finished` markers | mapping finishes, then `attach_poses` + `reconstruct` |
-| Start phase 2 | camera → `input/camera/tracking`, US → `input/us/tracking` (recorded and shown, not processed yet; phase 2 also runs without the US) | `tracking` (track_on_map + reconstruct_gamma, `--watch`) |
+| Start phase 2 | camera → `input/camera/tracking`, US → `input/us/tracking` (recorded and shown, not processed yet; phase 2 also runs without the US), needle camera → `input/camera/needle` (optional too, no preview) | `tracking` (track_on_map + reconstruct_gamma + track_needle, `--watch`) |
 | Measure … Stop measure (phase 2) | the detector counts without a break; every full window of the set length → `input/detector/<timestamp>.csv` | gamma picks up each one |
-| Stop phase 2 | streams stop, `finished` markers | tracking and gamma end (tracking always takes the newest frame, so there is no backlog) |
+| Stop phase 2 | streams stop, `finished` markers | probe tracking, needle tracking and gamma end (tracking always takes the newest frame, so there is no backlog) |
 
 The 3D view (three.js) shows the US surfaces in the map frame, the tracked probe (axes + trail)
-and the gamma sources (latest one with its 1σ ellipsoid). "Probe frame" shows everything
-relative to the probe (probe x right, y = into tissue down, like the US image).
+with the needle, and the gamma sources (latest one with its 1σ ellipsoid).
 
 ```powershell
 cd D:\ncn\ultraclear\All\live_session
@@ -44,6 +43,12 @@ each at its recorded time, so gamma pairs them with the replayed poses as in the
   are cut into windows. For each measurement the page warns when gamma will skip it: no valid
   pose within `MAX_POSE_GAP_S` (read from reconstruct_gamma.py) of the middle of the window. Phase 1 needs no waiting:
   mapping and segmentation take every frame, a slow start only delays them.
+- The needle position comes from `needle/tracking/needle.csv`, only the rows of the current phase 2
+  (every start sets a new zero: needle tip at the guide). It is relative to the probe, so the
+  needle is drawn once the probe is tracked; its displacement and angle are written in the view before that. The page always shows the last tracked position,
+  also while the marker is not visible.
+- The two cameras are the same model with the same name: `NEEDLE_CAMERA_USB_PORT` picks the needle
+  camera by its USB port (`list_cameras.py` prints the ports), the probe camera is the other one.
 - Devices: `All/settings.py` (camera name/size/FPS/focus, USG DLL, detector port, default window);
   server and stream settings: `live_config.py`.
 - Libraries: FastAPI + uvicorn (server), pyserial (detector), psutil (stopping stage processes),

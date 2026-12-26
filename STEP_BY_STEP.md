@@ -84,7 +84,14 @@ Set three values in `settings.py` (README: *Camera mount on the probe*):
 3. Check `CAL` in `gamma_reconstruction_Robin/config.py` (calibration file of this detector, in
    `gamma_reconstruction_Robin/cal/`).
 
-## 8. Experiment
+## 8. Needle camera (optional)
+
+1. Plug in only the needle camera and run `python .\live_session\list_cameras.py`.
+2. In `settings.py` set `NEEDLE_CAMERA_USB_PORT` to the printed port and always use this port for it.
+3. Check `NEEDLE_GUIDE_IN_PROBE_MM` (position of the needle guide on the probe). Camera mounted
+   differently: repeat the angle calibration ([Needle_tracking/README.md](Needle_tracking/README.md)).
+
+## 9. Experiment
 
 1. Start the app (the page opens at http://127.0.0.1:5050):
 
@@ -98,7 +105,8 @@ Set three values in `settings.py` (README: *Camera mount on the probe*):
 3. **Start phase 1**: with the marker in the camera view, move the probe slowly in one direction
    over the whole area. **End phase 1** and wait until the map and the US reconstruction are
    finished (3D view).
-4. **Start phase 2** (*Gamma detector* ticked): put the probe on the mapped area and hold it still
+4. With the needle: its tip at the guide, its marker in view of the needle camera.
+   **Start phase 2** (*Gamma detector* ticked): put the probe on the mapped area and hold it still
    until the tracking shows `tracking`.
 5. Set the window (default 3 s) and press **Measure**. Hold the probe still during each window
    and measure from several positions around the source. Each window gives one source in the

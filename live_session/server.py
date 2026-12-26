@@ -3,9 +3,9 @@ of a session (no raw/ recording) and runs the orchestrator stages on them while 
 
     Phase 1  camera + US  -> input/camera/mapping, input/us/mapping   stage "mapping" (watch mode)
     End 1    streams stop                                             stages "attach_poses", "reconstruct"
-    Phase 2  camera + US + detector -> input/camera/tracking, input/us/tracking, input/detector
-                                                                      stage "tracking" (track + gamma, watch mode)
-    The page shows the US reconstruction in the map frame with the tracked probe and the gamma sources.
+    Phase 2  camera + US + detector + needle camera -> input/camera/tracking, input/us/tracking,
+             input/detector, input/camera/needle                      stage "tracking" (track + gamma + needle, watch mode)
+    The page shows the US reconstruction in the map frame with the tracked probe, the needle and the gamma sources.
 
 Usage (All/.venv):
     python server.py                                   # real devices, live_config.py

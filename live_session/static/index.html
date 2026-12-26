@@ -27,6 +27,7 @@
         <table class="streams">
           <tr><th>Camera</th><td id="streamCamera">–</td></tr>
           <tr><th>US</th><td id="streamUs">–</td></tr>
+          <tr><th>Needle</th><td id="streamNeedle">–</td></tr>
           <tr><th>Detector</th><td id="streamDetector">–</td></tr>
         </table>
       </div>
@@ -50,10 +51,11 @@
           <h2>Phase 2 · Tracking + gamma</h2>
           <span class="badge" id="phase2State">idle</span>
         </div>
-        <p class="hint">Camera → input/camera/tracking, US → input/us/tracking (recorded, not processed). Runs stage <code>tracking</code>
-          (track_on_map + reconstruct_gamma) on the incoming data. <em>Measure</em> starts the detector
+        <p class="hint">Camera → input/camera/tracking, US → input/us/tracking (recorded, not processed),
+          needle camera → input/camera/needle. Runs stage <code>tracking</code>
+          (track_on_map + reconstruct_gamma + track_needle) on the incoming data. <em>Measure</em> starts the detector
           counting without a break: every window gives one measurement → input/detector, until
-          <em>Stop measure</em>.</p>
+          <em>Stop measure</em>. Start with the needle tip at the guide: that is its zero position.</p>
         <div class="options">
           <label><input id="useDetector" type="checkbox" checked> Gamma detector</label>
         </div>
@@ -84,10 +86,6 @@
 
     <section class="view">
       <div class="view-toolbar">
-        <div class="segmented">
-          <button id="modeMap" class="active" title="Map frame: the object is fixed, the probe moves">Map frame</button>
-          <button id="modeProbe" title="Probe frame: the object moves with the tracked probe">Probe frame</button>
-        </div>
         <label><input id="showTrail" type="checkbox" checked> Probe trail</label>
         <label><input id="showEarlier" type="checkbox" checked> Earlier sources</label>
         <button id="resetView">Reset view</button>
@@ -101,6 +99,7 @@
           <span><i class="swatch nodule"></i>nodule</span>
           <span><i class="swatch latest"></i>latest source (1σ)</span>
           <span><i class="swatch earlier"></i>earlier sources</span>
+          <span><i class="swatch needle"></i>needle</span>
         </div>
       </div>
       <div class="source-info" id="sourceInfo">No gamma result yet.</div>

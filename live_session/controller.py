@@ -3,12 +3,15 @@
     Phase 1 start   camera -> input/camera/mapping, US -> input/us/mapping;  stage "mapping"
     Phase 1 stop    streams stop (finished markers), then stages "attach_poses" "reconstruct"
     Phase 2 start   camera -> input/camera/tracking, US -> input/us/tracking (recorded and shown,
-                    not processed yet), detector -> input/detector;  stage "tracking"
-    Phase 2 stop    streams stop (finished markers); tracking (newest frame only) and gamma end
+                    not processed yet), detector -> input/detector, needle camera ->
+                    input/camera/needle (no preview);  stage "tracking"
+    Phase 2 stop    streams stop (finished markers); probe and needle tracking (newest frame
+                    only) and gamma end
 
 The session folder (in All/data, e.g. online/session_1) is created when a phase starts.
 """
 
+import csv
 import json
 import os
 import tempfile
@@ -25,6 +28,7 @@ import live_config as config
 import settings  # All/settings.py (on the path through live_config)
 from orchestrator_link import (
     CAMERA_MAPPING_DIR,
+    CAMERA_NEEDLE_DIR,
     CAMERA_TRACKING_DIR,
     DATA_DIR,
     DETECTOR_DIR,
@@ -32,6 +36,7 @@ from orchestrator_link import (
     GAMMA_DIR,
     GAMMA_MAX_POSE_GAP_S,
     MAPPING_DIR,
+    NEEDLE_DIR,
     TRACKING_DIR,
     US_MAPPING_DIR,
     US_RECONSTRUCTION_DIR,
@@ -46,6 +51,8 @@ from streams import (
     ReplayDetectorStream,
     ReplayFrameStream,
     USGStream,
+    find_needle_camera,
+    find_probe_camera,
     first_timestamp,
     mark_finished,
 )
@@ -160,12 +167,21 @@ class Devices:
         self.clock = ReplayClock()
         self._replay_streams = {}
         if replay_session is None:
-            self._camera, self._us, self._detector = CameraStream(), USGStream(), DetectorStream()
+            self._camera = CameraStream("camera", find_probe_camera,
+                                        config.CAMERA_WIDTH, config.CAMERA_HEIGHT, config.CAMERA_FOCUS)
+            self._needle = CameraStream("needle", find_needle_camera, config.NEEDLE_CAMERA_WIDTH,
+                                        config.NEEDLE_CAMERA_HEIGHT, config.NEEDLE_CAMERA_FOCUS)
+            self._us, self._detector = USGStream(), DetectorStream()
 
     def camera(self, folder):
         if self.replay_session is None:
             return self._camera
         return self._replay("camera", folder, lambda: ReplayFrameStream("camera", self.replay_session / folder, self.clock))
+
+    def needle(self):
+        if self.replay_session is None:
+            return self._needle
+        return self._replay("needle", CAMERA_NEEDLE_DIR, lambda: ReplayFrameStream("needle", self.replay_session / CAMERA_NEEDLE_DIR, self.clock))
 
     def us(self, folder=US_MAPPING_DIR):
         if self.replay_session is None:
@@ -193,7 +209,7 @@ class Devices:
 
     def all(self):
         if self.replay_session is None:
-            return [self._camera, self._us, self._detector]
+            return [self._camera, self._us, self._detector, self._needle]
         return list(self._replay_streams.values())
 
     def now(self):
@@ -231,7 +247,7 @@ def surface_to_ply(vertices, faces, max_faces):
 
 
 class SceneReader:
-    """US surfaces, tracked probe poses and gamma sources of the session, read as they appear."""
+    """US surfaces, tracked probe poses, needle and gamma sources of the session, read as they appear."""
 
     TRAIL = 300  # probe positions kept for the trail
 
@@ -252,12 +268,17 @@ class SceneReader:
         self.earlier_poses = set()  # pose files written before the current phase 2 started
         self.newest_pose = None     # newest pose of the current phase 2: {"timestamp", "valid"}
         self.found_probe = False    # the current phase 2 has had a valid pose
+        self.needle_offset = 0      # needle.csv is read from here on [bytes]
+        self.needle = None          # last tracked needle position of the current phase 2, in the probe frame
 
     def mark_phase_start(self):
         """Phase 2 starts: the tracking state looks only at poses written from now on."""
         directory = self.session / TRACKING_DIR / "poses"
         self.earlier_poses = {entry.name for entry in os.scandir(directory)} if directory.is_dir() else set()
         self.newest_pose, self.found_probe = None, False
+        needle_path = self.session / NEEDLE_DIR / "needle.csv"
+        self.needle_offset = needle_path.stat().st_size if needle_path.is_file() else 0
+        self.needle = None
 
     def tracking_state(self, now):
         """starting: no pose yet (track_on_map is loading); searching: poses, but the probe was
@@ -332,6 +353,31 @@ class SceneReader:
             elif self.pose is not None:
                 self.pose = {**self.pose, "valid": False, "lost_at": timestamp}
 
+    def _needle(self):
+        """New rows of needle.csv (track_needle.py appends one per frame); the last one with the
+        marker visible is the needle position shown."""
+        try:
+            with (self.session / NEEDLE_DIR / "needle.csv").open("rb") as file:
+                header = file.readline().decode("utf-8")
+                file.seek(max(self.needle_offset, file.tell()))
+                data = file.read()
+                start = file.tell() - len(data)
+        except FileNotFoundError:
+            return
+        if not header.endswith("\n"):
+            return  # still being written
+        data = data[:data.rfind(b"\n") + 1]  # complete rows only
+        self.needle_offset = start + len(data)
+        for row in csv.DictReader(data.decode("utf-8").splitlines(), fieldnames=header.strip().split(",")):
+            if row["visible"] == "1":
+                self.needle = {
+                    "displacement_mm": float(row["displacement_mm"]),
+                    "angle_deg": float(row["angle_deg"]),
+                    "tip_probe": [float(row[f"tip_{axis}_mm"]) for axis in "xyz"],
+                    "direction_probe": [float(row[f"direction_{axis}"]) for axis in "xyz"],
+                    "guide_probe": settings.NEEDLE_GUIDE_IN_PROBE_MM,
+                }
+
     def _gamma(self):
         directory = self.session / GAMMA_DIR / "results"
         if not directory.is_dir():
@@ -354,6 +400,7 @@ class SceneReader:
         self._surfaces()
         self._volumes()
         self._poses()
+        self._needle()
         self._gamma()
         return {
             "session": str(session),
@@ -362,6 +409,7 @@ class SceneReader:
             "volumes": self.volumes,
             "pose": self.pose,
             "trail": list(self.trail),
+            "needle": self.needle,
             "sources": sorted(self.sources.values(), key=lambda source: source["measurement_timestamp"]),
         }
 
@@ -378,6 +426,7 @@ class Controller:
         self.recording = []      # streams recording now
         self.jobs = []
         self.preview = {"camera": None, "us": None}
+        self.needle = None       # needle camera stream of phase 2 (no preview)
         self.scene = SceneReader()
         self.scene_lock = threading.Lock()
 
@@ -496,6 +545,7 @@ class Controller:
             detector_dir = session / DETECTOR_DIR
             detector_dir.mkdir(parents=True, exist_ok=True)
             (detector_dir / FINISHED_MARKER).unlink(missing_ok=True)
+            (session / CAMERA_NEEDLE_DIR / FINISHED_MARKER).unlink(missing_ok=True)
             with self.scene_lock:
                 self.scene.reset(session)
                 self.scene.mark_phase_start()
@@ -511,14 +561,25 @@ class Controller:
                 self.say(f"phase 2 without US: {exc}")
                 us = None
             self.preview = {"camera": camera, "us": us}
+            # The needle is optional too; without a preview the page shows the reason in its row.
+            self.needle = needle = self.devices.needle()
+            needle.error = None
+            try:
+                needle.connect()
+            except Exception as exc:
+                self.say(f"phase 2 without needle: {exc}")
+                needle.error = str(exc)
+                needle = None
             detector = self.devices.detector() if use_detector else None
             if detector is not None:
                 detector.connect()
-            self.devices.start_replay_clock([CAMERA_TRACKING_DIR, US_TRACKING_DIR])
+            self.devices.start_replay_clock([CAMERA_TRACKING_DIR, US_TRACKING_DIR, CAMERA_NEEDLE_DIR])
             try:
                 self._record(camera, session / CAMERA_TRACKING_DIR)
                 if us is not None:
                     self._record(us, session / US_TRACKING_DIR)
+                if needle is not None:
+                    self._record(needle, session / CAMERA_NEEDLE_DIR)
                 if detector is not None:
                     self._record(detector, detector_dir)
             except Exception:
@@ -526,8 +587,8 @@ class Controller:
                 raise
             self._start_job(["tracking"])
             self.phases["2"] = "recording"
-            self.say("phase 2: recording camera" + (" + US" if us else "") + (" + detector" if detector else "")
-                     + ", tracking + gamma running")
+            self.say("phase 2: recording camera" + (" + US" if us else "") + (" + needle" if needle else "")
+                     + (" + detector" if detector else "") + ", tracking + gamma running")
             if detector is not None and self.devices.replay_session is not None:
                 # Replay: the recorded measurements, each at its recorded time (no Measure)
                 detector.start_measuring(None, self._on_measurement)
@@ -592,6 +653,7 @@ class Controller:
                 raise RuntimeError("Phase 2 is not recording")
             self._stop_recording()
             mark_finished(self.session / DETECTOR_DIR)  # also without the detector: gamma ends
+            mark_finished(self.session / CAMERA_NEEDLE_DIR)  # the same for track_needle
             self.phases["2"] = "processing"
             self.say("phase 2: streams stopped; tracking and gamma end")
             self._finish_in_background("2", [])
@@ -629,6 +691,7 @@ class Controller:
         streams = {}
         for name, stream in (("camera", self.preview["camera"]), ("us", self.preview["us"])):
             streams[name] = stream.status() if stream is not None else None
+        streams["needle"] = self.needle.status() if self.needle is not None else None
         streams["detector"] = self.devices.detector().status()
         return {
             "session": str(self.session) if self.session else None,
